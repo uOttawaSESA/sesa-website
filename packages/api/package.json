@@ -18,6 +18,7 @@
         "test:watch": "vitest"
     },
     "dependencies": {
+        "@repo/auth": "workspace:*",
         "@repo/db": "workspace:*",
         "@repo/env": "workspace:*",
         "@trpc/server": "catalog:",
