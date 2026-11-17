@@ -28,7 +28,7 @@ export const errorFormatter = ({
  * development.
  *
  * The delay helps catch unwanted waterfalls by simulating network latency that would occur in
- * production but not in local development.
+ * production but not in local development. Both are skipped under Vitest (`NODE_ENV=test`).
  */
 export const timeProcedure = async <T>(opts: {
     path: string;
@@ -36,15 +36,16 @@ export const timeProcedure = async <T>(opts: {
     next: () => Promise<T>;
 }): Promise<T> => {
     const start = Date.now();
+    const isTest = process.env.NODE_ENV === "test";
 
-    if (opts.isDev) {
+    if (opts.isDev && !isTest) {
         const waitMs = Math.floor(Math.random() * 400) + 100;
         await new Promise(resolve => setTimeout(resolve, waitMs));
     }
 
     const result = await opts.next();
 
-    console.log(`[TRPC] ${opts.path} took ${Date.now() - start}ms to execute`);
+    if (!isTest) console.log(`[TRPC] ${opts.path} took ${Date.now() - start}ms to execute`);
 
     return result;
 };
