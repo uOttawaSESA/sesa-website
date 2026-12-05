@@ -7,7 +7,7 @@ import { api } from "../trpc/react";
 
 export function AuthStatus() {
     const sessionResult = authClient.useSession();
-    const memberResult = api.auth.getCurrentMember.useQuery(undefined, {
+    const memberResult = api.permission.me.useQuery(undefined, {
         enabled: !!sessionResult.data,
     });
     const [error, setError] = useState<string | null>(null);

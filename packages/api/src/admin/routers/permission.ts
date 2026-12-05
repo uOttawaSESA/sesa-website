@@ -2,8 +2,8 @@ import { memberPermissions, members } from "@repo/db/schema";
 import { eq } from "drizzle-orm";
 import { createTRPCRouter, protectedProcedure } from "../trpc";
 
-export const authRouter = createTRPCRouter({
-    getCurrentMember: protectedProcedure.query(async ({ ctx }) => {
+export const permissionRouter = createTRPCRouter({
+    me: protectedProcedure.query(async ({ ctx }) => {
         const member = await ctx.db.query.members.findFirst({
             where: eq(members.id, ctx.actor.memberId),
         });

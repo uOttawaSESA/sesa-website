@@ -7,6 +7,10 @@
             "outputs": [".next/**", "!.next/cache/**", "dist/**"],
             "env": [
                 "ADMIN_IMPERSONATE_MEMBER_ID",
+                "AUTH_DISCORD_ID",
+                "AUTH_DISCORD_SECRET",
+                "AUTH_SECRET",
+                "BETTER_AUTH_URL",
                 "DATABASE_URL",
                 "EMAIL_PASS",
                 "EMAIL_USER",
@@ -35,7 +39,13 @@
         "dev": {
             "persistent": true,
             "cache": false,
-            "env": ["NODE_ENV"]
+            "env": [
+                "AUTH_DISCORD_ID",
+                "AUTH_DISCORD_SECRET",
+                "AUTH_SECRET",
+                "BETTER_AUTH_URL",
+                "NODE_ENV"
+            ]
         }
     }
 }
