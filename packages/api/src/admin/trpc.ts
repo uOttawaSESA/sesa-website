@@ -39,7 +39,6 @@ export const fakeServices: AdminServices = {
 export type AdminContext = AdminServices & {
     db: Database;
     headers: Headers;
-    session: Awaited<ReturnType<typeof auth.api.getSession>>;
     /** `null` when nobody is signed in; `protectedProcedure` narrows it. */
     actor: Actor | null;
 };
@@ -55,7 +54,6 @@ export const createAdminContext = async (opts: { headers: Headers }): Promise<Ad
     return {
         db,
         headers: opts.headers,
-        session,
         actor: await resolveActor(db, session, opts.headers),
         ...fakeServices,
     };

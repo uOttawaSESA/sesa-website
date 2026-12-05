@@ -1,12 +1,14 @@
 import { db } from "@repo/db";
 import { account, members, session, user, verification } from "@repo/db/schema";
+import { envAdminServer } from "@repo/env/admin/server";
 import { APIError, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 import { eq } from "drizzle-orm";
 
 export const auth = betterAuth({
-    secret: process.env.AUTH_SECRET,
+    secret: envAdminServer.AUTH_SECRET,
+    baseURL: envAdminServer.BETTER_AUTH_URL,
     database: drizzleAdapter(db, {
         provider: "pg",
         schema: {
@@ -18,8 +20,8 @@ export const auth = betterAuth({
     }),
     socialProviders: {
         discord: {
-            clientId: process.env.AUTH_DISCORD_ID as string,
-            clientSecret: process.env.AUTH_DISCORD_SECRET as string,
+            clientId: envAdminServer.AUTH_DISCORD_ID,
+            clientSecret: envAdminServer.AUTH_DISCORD_SECRET,
             async mapProfileToUser(profile) {
                 const memberRecord = await db
                     .select()

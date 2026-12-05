@@ -6,9 +6,9 @@
 import type { Action } from "@repo/api/admin/permissions";
 import type { auth } from "@repo/auth";
 import type { Database } from "@repo/db";
-import { members, type roleKeyEnum, type teamKeyEnum } from "@repo/db/schema";
+import { account, members, type roleKeyEnum, type teamKeyEnum } from "@repo/db/schema";
 import { envAdminServer } from "@repo/env/admin/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 export type TeamKey = (typeof teamKeyEnum.enumValues)[number];
 export type RoleKey = (typeof roleKeyEnum.enumValues)[number];
@@ -67,18 +67,12 @@ export const resolveActor = async (
 
     if (!session) return null;
 
-    const discordAccount = await db.query.account.findFirst({
-        columns: { accountId: true },
-        where: (accounts, { and, eq }) =>
-            and(eq(accounts.userId, session.user.id), eq(accounts.providerId, "discord")),
-    });
-
-    if (!discordAccount) return null;
-
-    const member = await db.query.members.findFirst({
-        columns: { id: true },
-        where: eq(members.discordId, discordAccount.accountId),
-    });
+    const [member] = await db
+        .select({ id: members.id })
+        .from(account)
+        .innerJoin(members, eq(members.discordId, account.accountId))
+        .where(and(eq(account.userId, session.user.id), eq(account.providerId, "discord")))
+        .limit(1);
 
     return member ? loadActor(db, member.id) : null;
 };
