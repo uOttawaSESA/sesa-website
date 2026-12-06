@@ -11,7 +11,7 @@ import {
     Routes,
 } from "discord-api-types/v10";
 import * as z from "zod";
-import type { DiscordConfig, ServerConfig } from "./config.js";
+import type { DiscordConfig, ServerConfig, ServerKey } from "./config.js";
 import { downloadEventImage, toDiscordImageDataUri } from "./image.js";
 import { getDiscordErrorStatus, getErrorMessage, getRetryAfter } from "./rest.js";
 import type { Event } from "./types.js";
@@ -26,9 +26,17 @@ export interface EventPublicationIds {
 export type EventPublicationField = keyof EventPublicationIds;
 export type SaveEventPublication = (field: EventPublicationField, id: string) => Promise<void>;
 
+export type EventPublicationStage = "announcement" | "scheduled event" | "attendance post";
+
+export interface EventPublicationFailure {
+    server: ServerKey;
+    stage: EventPublicationStage;
+    message: string;
+}
+
 export interface EventPublishResult {
     ids: EventPublicationIds;
-    errors: string[];
+    failures: EventPublicationFailure[];
     retryAfterMs?: number;
 }
 
@@ -230,10 +238,10 @@ export async function publishEvent(
     save: SaveEventPublication = async () => {},
 ): Promise<EventPublishResult> {
     const ids = { ...existing };
-    const errors: string[] = [];
+    const failures: EventPublicationFailure[] = [];
     let retryAfterMs: number | undefined;
-    const recordFailure = (stage: string, error: unknown) => {
-        errors.push(`${stage}: ${getErrorMessage(error)}`);
+    const recordFailure = (server: ServerKey, stage: EventPublicationStage, error: unknown) => {
+        failures.push({ server, stage, message: getErrorMessage(error) });
         const retryAfter = getRetryAfter(error);
         if (retryAfter !== undefined) {
             retryAfterMs = Math.max(retryAfterMs ?? 0, retryAfter);
@@ -257,101 +265,123 @@ export async function publishEvent(
         await save("publicAnnouncementMessageId", ids.publicAnnouncementMessageId);
         await addReaction(rest, publicServer.eventChannelId, ids.publicAnnouncementMessageId, "🔥");
     } catch (error) {
-        recordFailure("public announcement", error);
+        recordFailure("public", "announcement", error);
     }
 
     const announcementId = ids.publicAnnouncementMessageId;
     const announcementUrl = announcementId
         ? `https://discord.com/channels/${publicServer.guildId}/${publicServer.eventChannelId}/${announcementId}`
         : null;
-    const tasks = [
-        async () => {
-            ids.publicScheduledEventId = await createOrEditScheduledEvent(
-                rest,
-                event,
-                publicServer,
-                ids.publicScheduledEventId,
-                imageData,
-                announcementUrl,
-            );
-            await save("publicScheduledEventId", ids.publicScheduledEventId);
+    const tasks: {
+        server: ServerKey;
+        stage: EventPublicationStage;
+        run: () => Promise<void>;
+    }[] = [
+        {
+            server: "public",
+            stage: "scheduled event",
+            run: async () => {
+                ids.publicScheduledEventId = await createOrEditScheduledEvent(
+                    rest,
+                    event,
+                    publicServer,
+                    ids.publicScheduledEventId,
+                    imageData,
+                    announcementUrl,
+                );
+                await save("publicScheduledEventId", ids.publicScheduledEventId);
+            },
         },
-        async () => {
-            ids.internalScheduledEventId = await createOrEditScheduledEvent(
-                rest,
-                event,
-                internalServer,
-                ids.internalScheduledEventId,
-                imageData,
-                announcementUrl,
-            );
-            await save("internalScheduledEventId", ids.internalScheduledEventId);
+        {
+            server: "internal",
+            stage: "scheduled event",
+            run: async () => {
+                ids.internalScheduledEventId = await createOrEditScheduledEvent(
+                    rest,
+                    event,
+                    internalServer,
+                    ids.internalScheduledEventId,
+                    imageData,
+                    announcementUrl,
+                );
+                await save("internalScheduledEventId", ids.internalScheduledEventId);
+            },
         },
-        async () => {
-            if (!announcementId || !announcementUrl) {
-                throw new Error("Public announcement was not created; attendance post was skipped");
-            }
-            ids.internalAttendanceMessageId = await createOrEditAttendanceMessage(
-                rest,
-                event,
-                internalServer,
-                ids.internalAttendanceMessageId,
-                announcementUrl,
-            );
-            await save("internalAttendanceMessageId", ids.internalAttendanceMessageId);
-            await addReaction(
-                rest,
-                internalServer.eventChannelId,
-                ids.internalAttendanceMessageId,
-                "✅",
-            );
+        {
+            server: "internal",
+            stage: "attendance post",
+            run: async () => {
+                if (!announcementId || !announcementUrl) {
+                    throw new Error(
+                        "Public announcement was not created; attendance post was skipped",
+                    );
+                }
+                ids.internalAttendanceMessageId = await createOrEditAttendanceMessage(
+                    rest,
+                    event,
+                    internalServer,
+                    ids.internalAttendanceMessageId,
+                    announcementUrl,
+                );
+                await save("internalAttendanceMessageId", ids.internalAttendanceMessageId);
+                await addReaction(
+                    rest,
+                    internalServer.eventChannelId,
+                    ids.internalAttendanceMessageId,
+                    "✅",
+                );
+            },
         },
     ];
 
-    const outcomes = await Promise.allSettled(tasks.map(task => task()));
-    const stageNames = [
-        "public scheduled event",
-        "internal scheduled event",
-        "internal attendance post",
-    ];
+    const outcomes = await Promise.allSettled(tasks.map(task => task.run()));
     outcomes.forEach((outcome, index) => {
-        if (outcome.status === "rejected") {
-            const stage = stageNames[index];
-            if (stage) recordFailure(stage, outcome.reason);
+        const task = tasks[index];
+        if (outcome.status === "rejected" && task) {
+            recordFailure(task.server, task.stage, outcome.reason);
         }
     });
 
-    return { ids, errors, retryAfterMs };
+    return { ids, failures, retryAfterMs };
 }
 
 export async function deleteEventPublication(
     rest: REST,
     config: DiscordConfig,
     ids: EventPublicationIds,
-): Promise<{ errors: string[]; retryAfterMs?: number }> {
-    const errors: string[] = [];
+): Promise<{ failures: EventPublicationFailure[]; retryAfterMs?: number }> {
+    const failures: EventPublicationFailure[] = [];
     let retryAfterMs: number | undefined;
-    const removals = [
+    const removals: {
+        server: ServerKey;
+        stage: EventPublicationStage;
+        id: string | null;
+        remove: (id: string) => Promise<unknown>;
+    }[] = [
         {
-            label: "public announcement",
+            server: "public",
+            stage: "announcement",
             id: ids.publicAnnouncementMessageId,
             remove: (id: string) =>
                 rest.delete(Routes.channelMessage(config.servers.public.eventChannelId, id)),
         },
         {
-            label: "internal attendance post",
+            server: "internal",
+            stage: "attendance post",
             id: ids.internalAttendanceMessageId,
             remove: (id: string) =>
                 rest.delete(Routes.channelMessage(config.servers.internal.eventChannelId, id)),
         },
         {
-            label: "public scheduled event",
+            server: "public",
+            stage: "scheduled event",
             id: ids.publicScheduledEventId,
             remove: (id: string) =>
                 rest.delete(Routes.guildScheduledEvent(config.servers.public.guildId, id)),
         },
         {
-            label: "internal scheduled event",
+            server: "internal",
+            stage: "scheduled event",
             id: ids.internalScheduledEventId,
             remove: (id: string) =>
                 rest.delete(Routes.guildScheduledEvent(config.servers.internal.guildId, id)),
@@ -365,7 +395,11 @@ export async function deleteEventPublication(
                 await item.remove(item.id);
             } catch (error) {
                 if (getDiscordErrorStatus(error) !== 404) {
-                    errors.push(`${item.label}: ${getErrorMessage(error)}`);
+                    failures.push({
+                        server: item.server,
+                        stage: item.stage,
+                        message: getErrorMessage(error),
+                    });
                     const retryAfter = getRetryAfter(error);
                     if (retryAfter !== undefined) {
                         retryAfterMs = Math.max(retryAfterMs ?? 0, retryAfter);
@@ -375,5 +409,5 @@ export async function deleteEventPublication(
         }),
     );
 
-    return { errors, retryAfterMs };
+    return { failures, retryAfterMs };
 }

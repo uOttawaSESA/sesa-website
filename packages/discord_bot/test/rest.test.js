@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { downloadEventImage, publishEvent, retireMember, syncMember } from "../dist/index.js";
+import {
+    deleteEventPublication,
+    downloadEventImage,
+    publishEvent,
+    retireMember,
+    syncMember,
+} from "../dist/index.js";
 
 const serverIds = {
     internal: "100000000000000001",
@@ -185,6 +191,36 @@ test("event images only download from configured hosts and supported MIME types"
     }
 });
 
+test("event deletion returns failures with server and stage metadata", async () => {
+    const config = makeConfig();
+    const ids = {
+        publicAnnouncementMessageId: "100000000000000011",
+        internalAttendanceMessageId: "100000000000000012",
+        publicScheduledEventId: "100000000000000013",
+        internalScheduledEventId: "100000000000000014",
+    };
+    const result = await deleteEventPublication(
+        {
+            delete: async route => {
+                throw new Error(route);
+            },
+        },
+        config,
+        ids,
+    );
+
+    assert.deepEqual(
+        result.failures.map(({ server, stage }) => ({ server, stage })),
+        [
+            { server: "public", stage: "announcement" },
+            { server: "internal", stage: "attendance post" },
+            { server: "public", stage: "scheduled event" },
+            { server: "internal", stage: "scheduled event" },
+        ],
+    );
+    assert.ok(result.failures.every(({ message }) => message.length > 0));
+});
+
 test("event edits update the announcement and attendance post without pinging", async () => {
     const config = makeConfig();
     const originalFetch = globalThis.fetch;
@@ -229,7 +265,7 @@ test("event edits update the announcement and attendance post without pinging", 
             },
         );
 
-        assert.deepEqual(result.errors, []);
+        assert.deepEqual(result.failures, []);
         assert.equal(creates, 0);
         assert.equal(patches.length, 4);
         assert.equal(reactions.length, 2);

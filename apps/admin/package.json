@@ -10,6 +10,7 @@
     },
     "dependencies": {
         "@repo/api": "workspace:*",
+        "@repo/discord-bot": "workspace:*",
         "@repo/env": "workspace:*",
         "@repo/ui": "workspace:*",
         "@tanstack/react-query": "catalog:",
