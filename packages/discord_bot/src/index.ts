@@ -2,8 +2,10 @@ export { postAuditEntry } from "./audit.js";
 export type { DiscordConfig, RoleKey, ServerConfig, ServerKey, TeamKey } from "./config.js";
 export { DiscordConfigurationError, getDiscordConfig } from "./config.js";
 export type {
+    EventPublicationFailure,
     EventPublicationField,
     EventPublicationIds,
+    EventPublicationStage,
     EventPublishResult,
     SaveEventPublication,
 } from "./events.js";
