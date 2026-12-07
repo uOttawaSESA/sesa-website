@@ -30,7 +30,7 @@
         "react": "catalog:",
         "react-dom": "catalog:",
         "sonner": "catalog:",
-        "tailwind-merge": "^3.7.0"
+        "tailwind-merge": "^3.7.3"
     },
     "devDependencies": {
         "@repo/typescript-config": "workspace:*",
