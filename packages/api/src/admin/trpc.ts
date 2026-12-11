@@ -25,7 +25,7 @@ export type AdminServices = {
     storage: FileStorage;
 };
 
-/** Logging no-op implementation of every service, used by `createAdminContext`. */
+/** Logging no-op implementations for tests and contexts that don't inject production services. */
 export const fakeServices: AdminServices = {
     discord: fakeDiscordGateway,
     revalidator: fakeSiteRevalidator,
@@ -47,12 +47,16 @@ export type AdminContext = AdminServices & {
  *
  * @see https://trpc.io/docs/server/context
  */
-export const createAdminContext = async (opts: { headers: Headers }): Promise<AdminContext> => {
+export const createAdminContext = async (opts: {
+    headers: Headers;
+    services?: Partial<AdminServices>;
+}): Promise<AdminContext> => {
     return {
+        ...fakeServices,
+        ...opts.services,
         db,
         headers: opts.headers,
         actor: await resolveActor(db, opts.headers),
-        ...fakeServices,
     };
 };
 

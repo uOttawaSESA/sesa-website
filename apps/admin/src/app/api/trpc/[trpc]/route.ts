@@ -1,16 +1,14 @@
 import { adminRouter } from "@repo/api/admin";
-import { createAdminContext } from "@repo/api/admin/trpc";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import type { NextRequest } from "next/server";
+import { createAppAdminContext } from "@/server/admin-context";
 
 /**
  * This wraps the `createAdminContext` helper and provides the required context for the admin API when
  * handling a HTTP request (e.g. when you make requests from Client Components).
  */
 const createContext = async (req: NextRequest) => {
-    return createAdminContext({
-        headers: req.headers,
-    });
+    return createAppAdminContext(req.headers);
 };
 
 const handler = (req: NextRequest) =>
