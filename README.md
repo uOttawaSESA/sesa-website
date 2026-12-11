@@ -128,7 +128,7 @@ You don't need access to the shared database to work on the site or the admin AP
 pnpm --filter @repo/db db:local
 ```
 
-It prints the `POSTGRES_URL` to put in your `.env`, and a member id for `ADMIN_IMPERSONATE_MEMBER_ID` to act as a co-director in the admin panel. Data is kept in `packages/db/.local-db`; add `--reset` to start over.
+It prints the `POSTGRES_URL` to put in both `apps/web/.env` and `apps/admin/.env` (each app reads only its own), and a member id to set as `ADMIN_IMPERSONATE_MEMBER_ID` in `apps/admin/.env` to act as a co-director in the admin panel. Data is kept in `packages/db/.local-db`; add `--reset` to start over.
 
 ### Tests
 

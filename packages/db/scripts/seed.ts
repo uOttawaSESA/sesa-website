@@ -2,14 +2,21 @@
  * Insert the fixture data from `src/seed.ts` into the database at `POSTGRES_URL`. Only for local
  * databases: refuses any host other than localhost. `db:local` already seeds a new database, so
  * this is for a Postgres you run yourself.
+ *
+ * Reads `POSTGRES_URL` from the shell, or else from `apps/admin/.env`, where the admin panel reads
+ * it.
  */
 
-import "dotenv/config";
-import { envDb } from "@repo/env/db";
-import { drizzle } from "drizzle-orm/postgres-js";
-import postgres from "postgres";
-import * as schema from "../src/schema.js";
-import { seed } from "../src/seed.js";
+import { config } from "dotenv";
+
+config({ path: new URL("../../../apps/admin/.env", import.meta.url), quiet: true });
+
+// Imported after loading the env file: `@repo/env/db` validates `POSTGRES_URL` on import.
+const { envDb } = await import("@repo/env/db");
+const { drizzle } = await import("drizzle-orm/postgres-js");
+const { default: postgres } = await import("postgres");
+const schema = await import("../src/schema.js");
+const { seed } = await import("../src/seed.js");
 
 const { hostname } = new URL(envDb.POSTGRES_URL);
 if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(hostname)) {

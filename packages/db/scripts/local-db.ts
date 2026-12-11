@@ -35,11 +35,11 @@ const server = new PGLiteSocketServer({ db: client, host, port, maxConnections: 
 await server.start();
 
 console.info(`
-Local database ready. In the repo root .env:
+Local database ready. In apps/web/.env and apps/admin/.env:
 
     POSTGRES_URL=postgresql://postgres:postgres@${host}:${port}/postgres?fetch_types=false
 
-To act as the seeded co-director lead in the admin panel:
+To act as the seeded co-director lead in the admin panel, also in apps/admin/.env:
 
     ADMIN_IMPERSONATE_MEMBER_ID=${SEED_MEMBERS.codirectorsLead.id}
 
