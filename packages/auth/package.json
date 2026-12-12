@@ -8,20 +8,17 @@
         "./client": "./src/client.ts"
     },
     "scripts": {
-        "check-types": "tsc --noEmit",
-        "generate": "pnpm dlx @better-auth/cli@latest generate --config ./script/auth-cli.ts --output ../db/src/auth-schema.ts"
+        "check-types": "tsc --noEmit"
     },
     "dependencies": {
         "@repo/db": "workspace:*",
         "@repo/env": "workspace:*",
-        "better-auth": "^1.5.5",
-        "dotenv": "^17.4.2",
+        "better-auth": "^1.7.22",
         "drizzle-orm": "catalog:"
     },
     "devDependencies": {
         "@repo/typescript-config": "workspace:*",
         "@types/node": "catalog:",
-        "tsx": "^4.21.0",
         "typescript": "catalog:"
     }
 }

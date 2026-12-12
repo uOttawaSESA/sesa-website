@@ -6,19 +6,16 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 import { eq } from "drizzle-orm";
 
-export const auth = betterAuth({
-    secret: envAdminServer.AUTH_SECRET,
-    baseURL: envAdminServer.BETTER_AUTH_URL,
-    database: drizzleAdapter(db, {
-        provider: "pg",
-        schema: {
-            user,
-            session,
-            account,
-            verification,
-        },
-    }),
-    socialProviders: {
+const createSocialProviders = (): NonNullable<
+    Parameters<typeof betterAuth>[0]["socialProviders"]
+> => {
+    if (!envAdminServer.AUTH_DISCORD_ID || !envAdminServer.AUTH_DISCORD_SECRET) {
+        throw new Error(
+            "AUTH_DISCORD_ID and AUTH_DISCORD_SECRET must both be set in the environment.",
+        );
+    }
+
+    return {
         discord: {
             clientId: envAdminServer.AUTH_DISCORD_ID,
             clientSecret: envAdminServer.AUTH_DISCORD_SECRET,
@@ -47,7 +44,21 @@ export const auth = betterAuth({
                 return {};
             },
         },
-    },
+    };
+};
 
+export const auth = betterAuth({
+    secret: envAdminServer.AUTH_SECRET,
+    baseURL: envAdminServer.BETTER_AUTH_URL,
+    database: drizzleAdapter(db, {
+        provider: "pg",
+        schema: {
+            user,
+            session,
+            account,
+            verification,
+        },
+    }),
+    socialProviders: createSocialProviders(),
     plugins: [nextCookies()],
 });
