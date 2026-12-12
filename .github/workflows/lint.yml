@@ -14,6 +14,8 @@ env:
   RECAPTCHA_SECRET_KEY: fake-key
   EMAIL_USER: uottawa.sesa@gmail.com
   EMAIL_PASS: fake-pass
+  SUPABASE_URL: https://fake.supabase.co
+  SUPABASE_SERVICE_ROLE_KEY: fake-key
 
 jobs:
     lint:
