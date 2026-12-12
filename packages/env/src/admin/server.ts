@@ -1,16 +1,19 @@
 import { createEnv } from "@t3-oss/env-core";
 import { z } from "zod";
 
+const requiredInProd = <T extends z.ZodType>(schema: T) =>
+    process.env.NODE_ENV === "production" ? schema : schema.optional();
+
 /**
  * Server-only variables for the admin panel and the admin API.
  * Auth, Discord and storage secrets go here, never in the web or db schemas.
  */
 export const envAdminServer = createEnv({
     server: {
-        AUTH_SECRET: z.string(),
-        AUTH_DISCORD_ID: z.string(),
-        AUTH_DISCORD_SECRET: z.string(),
-        BETTER_AUTH_URL: z.url(),
+        AUTH_SECRET: requiredInProd(z.string().min(32)),
+        AUTH_DISCORD_ID: requiredInProd(z.string()),
+        AUTH_DISCORD_SECRET: requiredInProd(z.string()),
+        BETTER_AUTH_URL: requiredInProd(z.url()),
         /**
          * Development only: act as this member on every request, bypassing login. Ignored when
          * `NODE_ENV` is `production`. Must be the id of an active (not retired) member.

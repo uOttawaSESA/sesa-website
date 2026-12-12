@@ -4,7 +4,7 @@
  */
 
 import type { Action } from "@repo/api/admin/permissions";
-import type { auth } from "@repo/auth";
+import { auth } from "@repo/auth";
 import type { Database } from "@repo/db";
 import { account, members, type roleKeyEnum, type teamKeyEnum } from "@repo/db/schema";
 import { envAdminServer } from "@repo/env/admin/server";
@@ -49,11 +49,7 @@ export const loadActor = async (db: Database, memberId: string): Promise<Actor |
  * In development, `ADMIN_IMPERSONATE_MEMBER_ID` can select a member. Otherwise, the
  * session's Better Auth user is matched to the Discord account and then to a member.
  */
-export const resolveActor = async (
-    db: Database,
-    session: Awaited<ReturnType<typeof auth.api.getSession>>,
-    _headers: Headers,
-): Promise<Actor | null> => {
+export const resolveActor = async (db: Database, headers: Headers): Promise<Actor | null> => {
     const impersonate = envAdminServer.ADMIN_IMPERSONATE_MEMBER_ID;
     if (impersonate != null && process.env.NODE_ENV !== "production") {
         const actor = await loadActor(db, impersonate);
@@ -65,6 +61,7 @@ export const resolveActor = async (
         return actor;
     }
 
+    const session = await auth.api.getSession({ headers });
     if (!session) return null;
 
     const [member] = await db
