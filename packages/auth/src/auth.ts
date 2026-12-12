@@ -10,9 +10,10 @@ const createSocialProviders = (): NonNullable<
     Parameters<typeof betterAuth>[0]["socialProviders"]
 > => {
     if (!envAdminServer.AUTH_DISCORD_ID || !envAdminServer.AUTH_DISCORD_SECRET) {
-        throw new Error(
+        console.warn(
             "AUTH_DISCORD_ID and AUTH_DISCORD_SECRET must both be set in the environment.",
         );
+        return {};
     }
 
     return {
