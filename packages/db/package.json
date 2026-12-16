@@ -47,8 +47,8 @@
         "postgres": "catalog:"
     },
     "devDependencies": {
-        "@electric-sql/pglite": "^0.5.16",
-        "@electric-sql/pglite-socket": "^0.2.19",
+        "@electric-sql/pglite": "^0.6.3",
+        "@electric-sql/pglite-socket": "^0.3.3",
         "@repo/env": "workspace:*",
         "@repo/typescript-config": "workspace:*",
         "@types/node": "catalog:",
