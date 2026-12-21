@@ -23,7 +23,7 @@
         "@repo/env": "workspace:*",
         "@trpc/server": "catalog:",
         "drizzle-orm": "catalog:",
-        "nodemailer": "^10.6.3",
+        "nodemailer": "^10.6.7",
         "superjson": "catalog:",
         "zod": "catalog:"
     },
