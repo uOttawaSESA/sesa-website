@@ -6,26 +6,24 @@
     "exports": {
         ".": {
             "types": "./dist/index.d.ts",
-            "import": "./dist/index.js",
-            "require": "./dist/index.cjs"
+            "import": "./dist/index.js"
         }
     },
-    "main": "./dist/index.cjs",
     "types": "./dist/index.d.ts",
     "scripts": {
-        "build": "tsup",
+        "build": "tsc",
         "check-types": "tsc --noEmit",
         "test": "pnpm build && node --test test/*.test.js"
     },
     "dependencies": {
         "@discordjs/rest": "^2.6.0",
+        "@repo/db": "workspace:*",
         "discord-api-types": "^0.38.46",
         "zod": "catalog:"
     },
     "devDependencies": {
         "@repo/typescript-config": "workspace:*",
-        "@types/node": "^24.0.13",
-        "tsup": "^8.5.0",
+        "@types/node": "catalog:",
         "typescript": "catalog:"
     }
 }

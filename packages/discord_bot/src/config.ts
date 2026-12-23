@@ -1,3 +1,4 @@
+import type { RoleKey as r, TeamKey as t } from "@repo/db/types";
 import * as z from "zod";
 
 const snowflake = z.string().regex(/^\d{17,20}$/);
@@ -35,15 +36,8 @@ const ConfigSchema = z.object({
     DISCORD_PUBLIC_ADVISORS_ROLE_ID: snowflake,
 });
 
-export type TeamKey =
-    | "codirectors"
-    | "partnerships"
-    | "logistics"
-    | "communications"
-    | "development"
-    | "academics"
-    | "advisors";
-export type RoleKey = "lead" | "member";
+export type TeamKey = t;
+export type RoleKey = r;
 export type ServerKey = "internal" | "public";
 
 export interface ServerConfig {

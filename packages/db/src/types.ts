@@ -12,6 +12,8 @@ import type {
     memberPermissions,
     members,
     resources,
+    roleKeyEnum,
+    teamKeyEnum,
 } from "./schema.js";
 
 /**
@@ -46,6 +48,8 @@ export type MappedResource = Omit<Resource, "tier"> & { tier: string };
 
 export type Member = InferSelectModel<typeof members>;
 export type NewMember = InferInsertModel<typeof members>;
+export type TeamKey = (typeof teamKeyEnum.enumValues)[number];
+export type RoleKey = (typeof roleKeyEnum.enumValues)[number];
 
 export type MemberPermission = InferSelectModel<typeof memberPermissions>;
 export type NewMemberPermission = InferInsertModel<typeof memberPermissions>;
