@@ -1,17 +1,10 @@
+import { roleKeyEnum, teamKeyEnum } from "@repo/db/schema";
 import * as z from "zod";
 
 export const MemberSchema = z.object({
     discordId: z.string().regex(/^\d{17,20}$/),
-    teamKey: z.enum([
-        "codirectors",
-        "partnerships",
-        "logistics",
-        "communications",
-        "development",
-        "academics",
-        "advisors",
-    ]),
-    roleKey: z.enum(["lead", "member"]),
+    teamKey: z.enum(teamKeyEnum.enumValues),
+    roleKey: z.enum(roleKeyEnum.enumValues),
 });
 export type Member = z.infer<typeof MemberSchema>;
 

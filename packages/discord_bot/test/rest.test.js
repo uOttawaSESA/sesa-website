@@ -3,7 +3,9 @@ import test from "node:test";
 import {
     deleteEventPublication,
     downloadEventImage,
+    postAuditEntry,
     publishEvent,
+    reportDiscordError,
     retireMember,
     syncMember,
 } from "../dist/index.js";
@@ -221,6 +223,23 @@ test("event deletion returns failures with server and stage metadata", async () 
     assert.ok(result.failures.every(({ message }) => message.length > 0));
 });
 
+test("error reports send all content in Discord-sized messages", async () => {
+    const postedContent = [];
+    await reportDiscordError(
+        {
+            post: async (_route, options) => {
+                postedContent.push(options.body.content);
+            },
+        },
+        makeConfig(),
+        "x".repeat(3000),
+    );
+
+    assert.ok(postedContent.length > 1);
+    assert.ok(postedContent.every(content => content.length <= 2000));
+    assert.equal(postedContent.join(""), `Discord integration error:\n${"x".repeat(3000)}`);
+});
+
 test("event edits update the announcement and attendance post without pinging", async () => {
     const config = makeConfig();
     const originalFetch = globalThis.fetch;
@@ -277,5 +296,110 @@ test("event edits update the announcement and attendance post without pinging", 
         assert.equal(announcement.body.content, "@everyone");
     } finally {
         globalThis.fetch = originalFetch;
+    }
+});
+
+function makeAuditLog(details, overrides = {}) {
+    return {
+        action: overrides.action ?? "MEMBER_SYNCED",
+        user: overrides.user ?? "Alex",
+        timestamp: overrides.timestamp ?? new Date("2026-12-26T12:00:00.000Z"),
+        details,
+    };
+}
+
+function hasLoneSurrogate(str) {
+    for (let i = 0; i < str.length; i += 1) {
+        const code = str.charCodeAt(i);
+        if (code >= 0xd800 && code <= 0xdbff) {
+            const next = str.charCodeAt(i + 1);
+            if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+            i += 1;
+        } else if (code >= 0xdc00 && code <= 0xdfff) {
+            return true;
+        }
+    }
+    return false;
+}
+
+test("audit entry posts a single fenced message with nonce on first post", async () => {
+    const calls = [];
+    let nextId = 100;
+    const rest = {
+        post: async (route, options) => {
+            calls.push({ route, body: options.body });
+            return { id: String(nextId++) };
+        },
+    };
+
+    const channelId = "100000000000000004";
+    const primaryId = await postAuditEntry(rest, makeAuditLog({ ok: true }), channelId, "nonce-1");
+
+    assert.equal(primaryId, "100");
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].route.includes(channelId));
+    assert.equal(calls[0].body.nonce, "nonce-1");
+    assert.equal(calls[0].body.enforce_nonce, true);
+    assert.deepEqual(calls[0].body.allowed_mentions, { parse: [] });
+    assert.ok(calls[0].body.content.startsWith("**MEMBER_SYNCED** by Alex"));
+    assert.ok(calls[0].body.content.endsWith("\n```"));
+});
+
+test("audit entry splits oversized JSON details into <=2000-char fenced chunks", async () => {
+    const posts = [];
+    let nextId = 200;
+    const rest = {
+        post: async (_route, options) => {
+            posts.push(options.body);
+            return { id: String(nextId++) };
+        },
+    };
+
+    const hugeDetails = Object.fromEntries(
+        Array.from({ length: 120 }, (_, i) => [`field_${i}`, "value_".repeat(30)]),
+    );
+
+    const primaryId = await postAuditEntry(
+        rest,
+        makeAuditLog(hugeDetails),
+        "100000000000000004",
+        "nonce-2",
+    );
+
+    assert.equal(primaryId, "200");
+    assert.ok(posts.length > 1);
+    assert.ok(posts.every(post => post.content.length <= 2000));
+    assert.equal(posts[0].nonce, "nonce-2");
+    assert.equal(posts[0].enforce_nonce, true);
+
+    for (const followUp of posts.slice(1)) {
+        assert.equal(followUp.nonce, undefined);
+        assert.equal(followUp.enforce_nonce, undefined);
+        assert.ok(followUp.content.startsWith("```json\n"));
+        assert.ok(followUp.content.endsWith("\n```"));
+    }
+});
+
+test("audit entry does not split surrogate pairs when chunking details", async () => {
+    const posts = [];
+    let nextId = 300;
+    const rest = {
+        post: async (_route, options) => {
+            posts.push(options.body.content);
+            return { id: String(nextId++) };
+        },
+    };
+
+    await postAuditEntry(
+        rest,
+        makeAuditLog({ emojiBlob: "🚒".repeat(1500) }),
+        "100000000000000004",
+        "nonce-3",
+    );
+
+    assert.ok(posts.length > 1);
+    for (const content of posts) {
+        assert.ok(content.length <= 2000);
+        assert.equal(hasLoneSurrogate(content), false);
     }
 });

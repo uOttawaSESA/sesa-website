@@ -1,6 +1,7 @@
 import type { REST } from "@discordjs/rest";
 import { Routes } from "discord-api-types/v10";
 import type { DiscordConfig } from "./config.js";
+import { splitDiscordMessage } from "./discord-message.js";
 
 export async function reportDiscordError(
     rest: REST,
@@ -11,12 +12,15 @@ export async function reportDiscordError(
     if (!channelId) return;
 
     try {
-        await rest.post(Routes.channelMessages(channelId), {
-            body: {
-                content: `Discord integration error:\n${message}`.slice(0, 2000),
-                allowed_mentions: { parse: [] },
-            },
-        });
+        const content = `Discord integration error:\n${message}`;
+        for (const chunk of splitDiscordMessage(content)) {
+            await rest.post(Routes.channelMessages(channelId), {
+                body: {
+                    content: chunk,
+                    allowed_mentions: { parse: [] },
+                },
+            });
+        }
     } catch (error) {
         console.error("Could not post to the Discord error channel", error);
     }

@@ -12,6 +12,7 @@ import {
 } from "discord-api-types/v10";
 import * as z from "zod";
 import type { DiscordConfig, ServerConfig, ServerKey } from "./config.js";
+import { DISCORD_MAX_MESSAGE_LENGTH } from "./discord-message.js";
 import { downloadEventImage, toDiscordImageDataUri } from "./image.js";
 import { getDiscordErrorStatus, getErrorMessage, getRetryAfter } from "./rest.js";
 import type { Event } from "./types.js";
@@ -199,8 +200,10 @@ async function createOrEditAttendanceMessage(
         "Please React ✅ if you will be attending.",
     ].join("\n");
 
-    if (content.length > 2000) {
-        throw new Error("Internal attendance message exceeds Discord's 2000-character limit");
+    if (content.length > DISCORD_MAX_MESSAGE_LENGTH) {
+        throw new Error(
+            `Internal attendance message exceeds Discord's ${DISCORD_MAX_MESSAGE_LENGTH}-character limit`,
+        );
     }
 
     if (messageId) {

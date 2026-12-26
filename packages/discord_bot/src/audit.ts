@@ -1,45 +1,49 @@
 import type { REST } from "@discordjs/rest";
 import { Routes } from "discord-api-types/v10";
 import * as z from "zod";
+import { DISCORD_MAX_MESSAGE_LENGTH, splitTextByBudget } from "./discord-message.js";
 import type { Log } from "./types.js";
 
-const DISCORD_MAX_MESSAGE_LENGTH = 2000;
-const JSON_FENCE_OPEN = "```json";
-const JSON_FENCE_CLOSE = "```";
 const messageResponseSchema = z.object({ id: z.string() });
 
-function splitDetails(detailsJson: string, firstChunkMaxLength: number): string[] {
-    if (firstChunkMaxLength <= 0 || DISCORD_MAX_MESSAGE_LENGTH <= 0) {
-        throw new Error("Audit header exceeds Discord message length limit.");
+const JSON_FENCE_OPEN = "```json";
+const JSON_FENCE_CLOSE = "```";
+const FENCE_OVERHEAD = JSON_FENCE_OPEN.length + JSON_FENCE_CLOSE.length + 2;
+
+function buildAuditMessages(log: Log): string[] {
+    let header = [
+        `**${log.action}** by ${log.user} at ${log.timestamp.toISOString()}`,
+        "",
+        "Details:",
+    ].join("\n");
+
+    const maxHeaderLength = DISCORD_MAX_MESSAGE_LENGTH - FENCE_OVERHEAD - 1;
+    const headerOverflowed = header.length > maxHeaderLength;
+    if (headerOverflowed) {
+        header = `${header.slice(0, Math.max(0, maxHeaderLength - 1))}…`;
     }
 
-    const fenceOverhead = JSON_FENCE_OPEN.length + JSON_FENCE_CLOSE.length + 2;
-    const chunks: string[] = [];
-    let remaining = detailsJson;
-    let isFirst = true;
-
-    while (remaining.length > 0) {
-        const budget = (isFirst ? firstChunkMaxLength : DISCORD_MAX_MESSAGE_LENGTH) - fenceOverhead;
-        if (budget <= 0) {
-            throw new Error("Chunk budget is too small to wrap JSON details.");
-        }
-
-        if (remaining.length <= budget) {
-            chunks.push(`${JSON_FENCE_OPEN}\n${remaining}\n${JSON_FENCE_CLOSE}`);
-            break;
-        }
-
-        const slice = remaining.slice(0, budget);
-        const lastNewline = slice.lastIndexOf("\n");
-        const splitIndex = lastNewline > 0 ? lastNewline : budget;
-
-        const part = remaining.slice(0, splitIndex);
-        chunks.push(`${JSON_FENCE_OPEN}\n${part}\n${JSON_FENCE_CLOSE}`);
-
-        remaining = remaining.slice(lastNewline > 0 ? splitIndex + 1 : splitIndex);
-        isFirst = false;
+    const detailsJson = JSON.stringify(log.details ?? {}, null, 2);
+    if (headerOverflowed) {
+        const jsonBudget = DISCORD_MAX_MESSAGE_LENGTH - FENCE_OVERHEAD;
+        const detailChunks = splitTextByBudget(detailsJson, { maxLength: jsonBudget }).map(
+            part => `${JSON_FENCE_OPEN}\n${part}\n${JSON_FENCE_CLOSE}`,
+        );
+        return [header, ...detailChunks];
     }
-    return chunks;
+
+    const firstDetailsBudget = DISCORD_MAX_MESSAGE_LENGTH - header.length - 1;
+    const firstJsonBudget = firstDetailsBudget - FENCE_OVERHEAD;
+    const subsequentJsonBudget = DISCORD_MAX_MESSAGE_LENGTH - FENCE_OVERHEAD;
+
+    const rawChunks = splitTextByBudget(detailsJson, {
+        firstMaxLength: firstJsonBudget,
+        maxLength: subsequentJsonBudget,
+    });
+
+    const fencedChunks = rawChunks.map(part => `${JSON_FENCE_OPEN}\n${part}\n${JSON_FENCE_CLOSE}`);
+
+    return fencedChunks.map((chunk, index) => (index === 0 ? `${header}\n${chunk}` : chunk));
 }
 
 export async function postAuditEntry(
@@ -48,19 +52,7 @@ export async function postAuditEntry(
     channelId: string,
     nonce: string,
 ): Promise<string> {
-    const header = [
-        `**${log.action}** by ${log.user} at ${log.timestamp.toISOString()}`,
-        "",
-        "Details:",
-    ].join("\n");
-
-    const detailsJson = JSON.stringify(log.details ?? {}, null, 2);
-    const firstDetailsBudget = DISCORD_MAX_MESSAGE_LENGTH - header.length - 1;
-
-    const detailChunks = splitDetails(detailsJson, firstDetailsBudget);
-    const messages = detailChunks.map((chunk, index) =>
-        index === 0 ? `${header}\n${chunk}` : chunk,
-    );
+    const messages = buildAuditMessages(log);
 
     let primaryMessageId = "";
     for (const [index, content] of messages.entries()) {

@@ -1,4 +1,5 @@
 import type { REST } from "@discordjs/rest";
+import { teamKeyEnum } from "@repo/db/schema";
 import { Routes } from "discord-api-types/v10";
 import * as z from "zod";
 import type { DiscordConfig, ServerConfig, ServerKey, TeamKey } from "./config.js";
@@ -19,15 +20,7 @@ export interface ServerHealth {
     issues: string[];
 }
 
-const teamKeys: TeamKey[] = [
-    "codirectors",
-    "partnerships",
-    "logistics",
-    "communications",
-    "development",
-    "academics",
-    "advisors",
-];
+const teamKeys: TeamKey[] = teamKeyEnum.enumValues;
 
 type ParsedCheck<T> = {
     data: T | null;
