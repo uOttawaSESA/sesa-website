@@ -11,6 +11,7 @@
     "dependencies": {
         "@repo/api": "workspace:*",
         "@repo/auth": "workspace:*",
+        "@repo/discord-bot": "workspace:*",
         "@repo/env": "workspace:*",
         "@repo/ui": "workspace:*",
         "@tanstack/react-query": "catalog:",

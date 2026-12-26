@@ -1,10 +1,10 @@
 import "server-only";
 
 import { type AdminRouter, createCaller } from "@repo/api/admin";
-import { createAdminContext } from "@repo/api/admin/trpc";
 import { createHydrationHelpers } from "@trpc/react-query/rsc";
 import { headers } from "next/headers";
 import { cache } from "react";
+import { createAppAdminContext } from "@/server/admin-context";
 import { createQueryClient } from "./query-client";
 
 /**
@@ -17,9 +17,7 @@ const createContext = cache(async () => {
     const heads = new Headers(await headers());
     heads.set("x-trpc-source", "rsc");
 
-    return createAdminContext({
-        headers: heads,
-    });
+    return createAppAdminContext(heads);
 });
 
 const getQueryClient = cache(createQueryClient);
