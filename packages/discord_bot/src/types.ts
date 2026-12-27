@@ -10,7 +10,7 @@ export type Member = z.infer<typeof MemberSchema>;
 
 export const EventSchema = z
     .object({
-        eventId: z.string().uuid(),
+        eventId: z.uuid(),
         titleEn: z.string().trim().min(1).max(100),
         titleFr: z.string().trim().min(1).max(100),
         descriptionEn: z.string().max(3600),
