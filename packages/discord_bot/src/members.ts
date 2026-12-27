@@ -46,7 +46,10 @@ function stripManagedNicknameSuffix(nickname: string | null): string | null {
     return nickname;
 }
 
-function getNickname(member: z.infer<typeof GuildMemberResponseSchema>, input: Member): string {
+function getNickname(
+    member: z.infer<typeof GuildMemberResponseSchema>,
+    input: Pick<Member, "teamKey" | "roleKey">,
+): string {
     const currentName =
         (member.nick === undefined || member.nick === null
             ? null
@@ -131,14 +134,18 @@ async function retireInServer(
         if (!member) return { server, status: "skipped" };
 
         const managedRoleIds = new Set([...Object.values(config.teamRoleIds), config.leadRoleId]);
-        const roles = member.roles.filter(roleId => !managedRoleIds.has(roleId));
-        const currentNick = member.nick ?? null;
-        const nick = stripManagedNicknameSuffix(currentNick);
-        if (currentNick === nick && roles.length === member.roles.length) {
+        const roles = new Set(member.roles.filter(roleId => !managedRoleIds.has(roleId)));
+        roles.add(config.requiredRoleId);
+        roles.add(config.teamRoleIds.advisors);
+
+        const nick = getNickname(member, { teamKey: "advisors", roleKey: "member" });
+        const rolesUnchanged =
+            roles.size === member.roles.length && member.roles.every(roleId => roles.has(roleId));
+        if (member.nick === nick && rolesUnchanged) {
             return { server, status: "synced" };
         }
 
-        const body: RESTPatchAPIGuildMemberJSONBody = { roles, nick };
+        const body: RESTPatchAPIGuildMemberJSONBody = { roles: [...roles], nick };
         await rest.patch(Routes.guildMember(config.guildId, discordId), { body });
         return { server, status: "synced" };
     } catch (error) {

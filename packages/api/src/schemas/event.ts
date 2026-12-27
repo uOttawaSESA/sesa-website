@@ -55,3 +55,22 @@ export type EventUpdateInput = z.infer<typeof eventUpdateInput>;
 /** The only field `event.updateLocation` may change. */
 export const eventLocationInput = z.object({ location: text() });
 export type EventLocationInput = z.infer<typeof eventLocationInput>;
+
+export const eventDiscordIdsSchema = z.object({
+    publicAnnouncementMessageId: z.string().nullable(),
+    internalAttendanceMessageId: z.string().nullable(),
+    publicScheduledEventId: z.string().nullable(),
+    internalScheduledEventId: z.string().nullable(),
+});
+export type EventDiscordIdsInput = z.infer<typeof eventDiscordIdsSchema>;
+
+export const discordEventInput = eventCreateInput.extend({
+    id: z.string().min(1),
+});
+export type DiscordEventInput = z.infer<typeof discordEventInput>;
+
+export const discordEventUpdateInput = z.object({
+    ids: eventDiscordIdsSchema,
+    event: discordEventInput,
+});
+export type DiscordEventUpdateInput = z.infer<typeof discordEventUpdateInput>;

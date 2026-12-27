@@ -90,7 +90,10 @@ test("sync sets team, lead, base role, and nickname in one PATCH per guild", asy
 test("sync treats Discord's unknown-member response as skipped", async () => {
     const rest = {
         get: async () => {
-            throw Object.assign(new Error("Unknown Member"), { status: 404, code: 10007 });
+            throw Object.assign(new Error("Unknown Member"), {
+                status: 404,
+                code: 10007,
+            });
         },
         patch: async () => assert.fail("A missing member must not be patched"),
     };
@@ -111,7 +114,7 @@ test("sync treats Discord's unknown-member response as skipped", async () => {
     );
 });
 
-test("retirement removes team and lead roles but preserves the base role", async () => {
+test("retirement swaps team and lead roles for the advisor role", async () => {
     const config = makeConfig();
     const patches = [];
     const rest = {
@@ -138,14 +141,18 @@ test("retirement removes team and lead roles but preserves the base role", async
         ["synced", "synced"],
     );
     assert.equal(patches.length, 2);
-    assert.equal(patches[0].body.nick, "Alex");
+    assert.equal(patches[0].body.nick, "Alex [Advisor]");
     assert.deepEqual(
         patches[0].body.roles.sort(),
-        [config.servers.internal.requiredRoleId, "100000000000000099"].sort(),
+        [
+            config.servers.internal.requiredRoleId,
+            config.servers.internal.teamRoleIds.advisors,
+            "100000000000000099",
+        ].sort(),
     );
 });
 
-test("retirement preserves a nickname that has no managed suffix", async () => {
+test("retirement keeps a custom nickname suffix and appends the advisor suffix", async () => {
     const patches = [];
     const rest = {
         get: async () => ({
@@ -162,7 +169,8 @@ test("retirement preserves a nickname that has no managed suffix", async () => {
         results.map(result => result.status),
         ["synced", "synced"],
     );
-    assert.equal(patches.length, 0);
+    assert.equal(patches.length, 2);
+    assert.equal(patches[0].body.nick, "Alex [custom] [Advisor]");
 });
 
 test("event images only download from configured hosts and supported MIME types", async () => {
@@ -293,7 +301,9 @@ test("event edits update the announcement and attendance post without pinging", 
         const attendance = patches.find(({ route }) => route.includes("100000000000000012"));
         assert.deepEqual(announcement.body.allowed_mentions, { parse: [] });
         assert.deepEqual(attendance.body.allowed_mentions, { parse: [] });
-        assert.equal(announcement.body.content, "@everyone");
+        assert.ok(
+            announcement.body.content.startsWith("@everyone\n\n# 📣 Workshop: Workshop / Atelier"),
+        );
     } finally {
         globalThis.fetch = originalFetch;
     }

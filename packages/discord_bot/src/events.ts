@@ -1,9 +1,9 @@
 import type { REST } from "@discordjs/rest";
 import {
     AllowedMentionsTypes,
-    type APIEmbed,
     GuildScheduledEventEntityType,
     GuildScheduledEventPrivacyLevel,
+    MessageFlags,
     type RESTPatchAPIChannelMessageJSONBody,
     type RESTPatchAPIGuildScheduledEventJSONBody,
     type RESTPostAPIChannelMessageJSONBody,
@@ -52,20 +52,6 @@ function getTimestamp(date: Date): string {
     return `<t:${Math.floor(date.getTime() / 1000)}:F>`;
 }
 
-function getEventDescription(event: Event, locale: "en" | "fr"): string {
-    const description = locale === "en" ? event.descriptionEn : event.descriptionFr;
-    const registration = event.registrationUrl ? `\n[Register](${event.registrationUrl})` : "";
-    return [
-        `**When:** ${getTimestamp(event.startTime)} – ${getTimestamp(event.endTime)}`,
-        `**Where:** ${event.location}`,
-        "",
-        description,
-        registration,
-    ]
-        .filter(Boolean)
-        .join("\n");
-}
-
 function getPing(event: Event): {
     content: string;
     allowed_mentions: RESTPostAPIChannelMessageJSONBody["allowed_mentions"];
@@ -83,19 +69,20 @@ function getPing(event: Event): {
     };
 }
 
-function getAnnouncementEmbeds(event: Event, imageFilename: string): APIEmbed[] {
-    const commonTitle = `${event.type}: `;
+function getAnnouncementContent(event: Event): string {
+    const regLine = event.registrationUrl ? `\n### 📝 __Register__: ${event.registrationUrl}` : "";
+    const formattedType = event.type.charAt(0).toUpperCase() + event.type.slice(1);
     return [
-        {
-            title: `${commonTitle}${event.titleEn}`,
-            description: getEventDescription(event, "en"),
-            image: { url: `attachment://${imageFilename}` },
-        },
-        {
-            title: `${commonTitle}${event.titleFr}`,
-            description: getEventDescription(event, "fr"),
-        },
-    ];
+        `# 📣 ${formattedType}: ${event.titleEn} / ${event.titleFr}`,
+        "",
+        "## 📖 **Details**:",
+        event.descriptionEn,
+        "",
+        event.descriptionFr,
+        "",
+        `### 📅 __When__: ${getTimestamp(event.startTime)}`,
+        `### 📍 __Where__: ${event.location}${regLine}`,
+    ].join("\n");
 }
 
 function getAnnouncementBody(
@@ -104,9 +91,17 @@ function getAnnouncementBody(
     includePing: boolean,
 ): RESTPostAPIChannelMessageJSONBody & RESTPatchAPIChannelMessageJSONBody {
     const ping = getPing(event);
+    const body = `${ping.content}\n\n${getAnnouncementContent(event)}`;
+
+    if (body.length > DISCORD_MAX_MESSAGE_LENGTH) {
+        throw new Error(
+            `Announcement message exceeds Discord's ${DISCORD_MAX_MESSAGE_LENGTH}-character limit`,
+        );
+    }
+
     return {
-        content: ping.content,
-        embeds: getAnnouncementEmbeds(event, imageFilename),
+        content: body,
+        flags: MessageFlags.SuppressEmbeds,
         allowed_mentions: includePing ? ping.allowed_mentions : { parse: [] },
         attachments: [{ id: 0, filename: imageFilename }],
     };
@@ -149,7 +144,7 @@ async function createOrEditAnnouncement(
 
     if (messageId) {
         await rest.patch(Routes.channelMessage(serverConfig.eventChannelId, messageId), {
-            body,
+            body: { ...body, embeds: [] },
             files,
         });
         return messageId;
@@ -187,10 +182,11 @@ async function createOrEditAttendanceMessage(
     messageId: string | null,
     publicAnnouncementUrl: string,
 ): Promise<string> {
+    const formattedType = event.type.charAt(0).toUpperCase() + event.type.slice(1);
     const content = [
         "@everyone",
         "",
-        `## We're hosting a new ${event.type}: ${event.titleEn} / ${event.titleFr}!`,
+        `## We're hosting a new ${formattedType}: ${event.titleEn} / ${event.titleFr}!`,
         "",
         `### When: ${getTimestamp(event.startTime)}`,
         `### Where: ${event.location}`,
@@ -208,7 +204,12 @@ async function createOrEditAttendanceMessage(
 
     if (messageId) {
         await rest.patch(Routes.channelMessage(serverConfig.eventChannelId, messageId), {
-            body: { content, allowed_mentions: { parse: [] } },
+            body: {
+                content,
+                embeds: [],
+                flags: MessageFlags.SuppressEmbeds,
+                allowed_mentions: { parse: [] },
+            },
         });
         return messageId;
     }
@@ -216,6 +217,7 @@ async function createOrEditAttendanceMessage(
     const response = await rest.post(Routes.channelMessages(serverConfig.eventChannelId), {
         body: {
             content,
+            flags: MessageFlags.SuppressEmbeds,
             allowed_mentions: { parse: [AllowedMentionsTypes.Everyone] },
         },
     });

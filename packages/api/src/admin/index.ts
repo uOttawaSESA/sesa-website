@@ -1,5 +1,6 @@
 import { permissionRouter } from "@repo/api/admin/routers/permission";
 import { baseProcedure, createCallerFactory, createTRPCRouter } from "@repo/api/admin/trpc";
+import { discordRouter } from "./routers/discord";
 
 /**
  * Root router for the admin API, mounted only by `apps/admin`.
@@ -10,6 +11,7 @@ export const adminRouter = createTRPCRouter({
     /** Smoke test for the admin API wiring. Also keeps the router non-empty, which tRPC's RSC helpers require. */
     health: baseProcedure.query(() => ({ ok: true })),
     permission: permissionRouter,
+    discord: discordRouter,
 });
 
 export type AdminRouter = typeof adminRouter;
