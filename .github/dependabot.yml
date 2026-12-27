@@ -3,8 +3,9 @@ updates:
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
+      # Biweekly
+      interval: "cron"
+      cronjob: "0 9 1,15 * *"
     open-pull-requests-limit: 10
     cooldown:
       default-days: 7
@@ -23,7 +24,9 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
+      # Biweekly
+      interval: "cron"
+      cronjob: "0 9 1,15 * *"
     groups:
       actions:
         patterns: ["*"]
