@@ -38,3 +38,6 @@ export const memberSelfUpdateInput = memberFields
     .partial()
     .refine(nonEmpty, "Nothing to update");
 export type MemberSelfUpdateInput = z.infer<typeof memberSelfUpdateInput>;
+
+export const discordRemoveMemberInput = discordId();
+export type DiscordRemoveMemberInput = z.infer<typeof discordRemoveMemberInput>;
