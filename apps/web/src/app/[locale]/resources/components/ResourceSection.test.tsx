@@ -248,7 +248,7 @@ describe("ResourceSection", () => {
         renderPage(<ResourceSection />, {
             api: { resource: { getCursorPage, getUniqueCourses: () => [] } },
         });
-        expect(await screen.findByText(/no results/i)).toBeVisible();
+        expect(await screen.findByText(t.query_state.no_results)).toBeVisible();
     });
 
     it("shows an error when resources fail to load", async () => {
