@@ -1,9 +1,6 @@
 /**
- * Helpers for testing admin procedures against an in-memory database. Imports Vitest, so only for
- * tests.
- *
- * Every test in a file shares one database seeded with `@repo/db/seed`. Tests that change data
- * should create their own rows rather than mutate seeded ones, so test order doesn't matter.
+ * Helpers for testing admin procedures. Imports Vitest, so only for tests. The test database comes
+ * from `@repo/api/test/helpers`
  */
 
 import { createCaller } from "@repo/api/admin";
@@ -13,20 +10,10 @@ import { fakeSiteRevalidator } from "@repo/api/admin/services/revalidator";
 import { fakeFileStorage } from "@repo/api/admin/services/storage";
 import type { AdminContext, AdminServices } from "@repo/api/admin/trpc";
 import type { Database } from "@repo/db";
-import { openPglite, type PgliteHandle } from "@repo/db/pglite";
-import { SEED_MEMBERS, seed } from "@repo/db/seed";
+import { SEED_MEMBERS } from "@repo/db/seed";
 import { type Mock, vi } from "vitest";
 
-export { SEED_EVENT_IDS, SEED_MEMBERS, SEED_RESOURCES } from "@repo/db/seed";
-
 export type SeedMemberKey = keyof typeof SEED_MEMBERS;
-
-/** A fresh in-memory database with every migration applied and the fixtures seeded. */
-export const createTestDb = async (): Promise<PgliteHandle> => {
-    const handle = await openPglite();
-    await seed(handle.db);
-    return handle;
-};
 
 /** Replace every method of a service with a `vi.fn` that calls through to the original. */
 type Spied<T> = {

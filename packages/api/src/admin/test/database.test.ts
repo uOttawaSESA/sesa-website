@@ -1,6 +1,6 @@
 /** Checks that the test database behaves like the real one where admin code depends on it. */
 
-import { createTestDb, SEED_MEMBERS } from "@repo/api/admin/test/helpers";
+import { createTestDb, SEED_MEMBERS } from "@repo/api/test/helpers";
 import { members, resources, roleKeyEnum, teamKeyEnum } from "@repo/db/schema";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";

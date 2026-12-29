@@ -2,7 +2,7 @@ import { createTRPCRouter, publicProcedure } from "@repo/api/trpc";
 import { resources } from "@repo/db/schema";
 import type { MappedResource } from "@repo/db/types";
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, gt, ilike, lt, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gt, ilike, lt, or, type SQL, sql } from "drizzle-orm";
 import * as z from "zod";
 
 const TIER_MAP = ["S", "A", "B", "C", "D", "E", "F"] as const;
@@ -148,15 +148,29 @@ export const resourceRouter = createTRPCRouter({
             const [order, direction, field] = buildSortedQuery(sort);
             const idOrder = direction === "gt" ? asc(resources.id) : desc(resources.id);
 
+            // Postgres stores dates in microseconds but a JS date only has milliseconds, so date
+            // cursors stay as text. Rounding them would skip or repeat resources
+            const isDate = field === "createdAt" || field === "updatedAt";
+            const columns = {
+                ...getTableColumns(resources),
+                cursorValue: isDate
+                    ? sql<string>`${resources[field]}::text`
+                    : sql<unknown>`${resources[field]}`,
+            };
+
             const queryFilters = buildFilteredQuery(filters, search);
 
             if (cursor != null) {
-                // Compare the main field
                 // biome-ignore-start lint/suspicious/noExplicitAny: cursor.value is based on the target field
+                const cursorValue = isDate
+                    ? sql`${cursor.value}::timestamptz`
+                    : (cursor.value as any);
+
+                // Compare the main field
                 const primaryCompare =
                     direction === "gt"
-                        ? gt(resources[field], cursor.value as any)
-                        : lt(resources[field], cursor.value as any);
+                        ? gt(resources[field], cursorValue)
+                        : lt(resources[field], cursorValue);
 
                 // If the main field equals the cursor value, compare IDs as the tiebreaker.
                 // The id comparator must match the direction.
@@ -166,7 +180,7 @@ export const resourceRouter = createTRPCRouter({
                 // Lexicographic cursor predicate: field > cursor.value OR (field = cursor.value AND id >|< cursor.id)
                 const cursorPredicate = or(
                     primaryCompare,
-                    and(eq(resources[field], cursor.value as any), idCompare),
+                    and(eq(resources[field], cursorValue), idCompare),
                 );
                 // biome-ignore-end lint/suspicious/noExplicitAny: cursor.value is based on the target field
 
@@ -176,14 +190,14 @@ export const resourceRouter = createTRPCRouter({
             const rows = queryFilters.length
                 ? // Apply filters as WHERE clauses, if there are any filters
                   await ctx.db
-                      .select()
+                      .select(columns)
                       .from(resources)
                       .where(and(...queryFilters))
                       .orderBy(order, idOrder)
                       .limit(RESOURCE_PAGE_SIZE + 1)
                 : // Otherwise, omit the WHERE
                   await ctx.db
-                      .select()
+                      .select(columns)
                       .from(resources)
                       .orderBy(order, idOrder)
                       .limit(RESOURCE_PAGE_SIZE + 1);
@@ -197,10 +211,10 @@ export const resourceRouter = createTRPCRouter({
             if (hasMore) {
                 // biome-ignore lint/style/noNonNullAssertion: hasMore implies that the list is not empty
                 const lastRow = rows.at(-1)!;
-                nextCursor = { id: lastRow.id, value: lastRow[field] };
+                nextCursor = { id: lastRow.id, value: lastRow.cursorValue };
             }
 
-            const mappedRows = rows.slice(0, RESOURCE_PAGE_SIZE).map(resource => ({
+            const mappedRows = rows.map(({ cursorValue: _, ...resource }) => ({
                 ...resource,
                 tier: TIER_MAP[resource.tier] ?? "F",
             })) satisfies MappedResource[];

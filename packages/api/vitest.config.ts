@@ -18,6 +18,11 @@ export default defineConfig({
             POSTGRES_URL: "postgresql://unused@localhost:1/unused",
             // Tests pass their actor explicitly; a developer's impersonation must not leak in.
             ADMIN_IMPERSONATE_MEMBER_ID: "",
+            // The contact router validates these at import time. Never used: tests mock the
+            // reCAPTCHA request and the mailer
+            RECAPTCHA_SECRET_KEY: "fake-recaptcha-secret",
+            EMAIL_USER: "sesa@example.com",
+            EMAIL_PASS: "fake-pass",
         },
         testTimeout: 20_000,
         hookTimeout: 60_000,
