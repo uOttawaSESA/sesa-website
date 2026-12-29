@@ -109,7 +109,16 @@ const EventSection = () => {
     return (
         <div className="relative flex flex-col justify-center">
             <Header />
-            <EventFilters onFilterChange={setTypeFilter} onTimeFilterChange={setTimeFilter} />
+            <EventFilters
+                onFilterChange={filter => {
+                    setTypeFilter(filter);
+                    setCurrentPage(1);
+                }}
+                onTimeFilterChange={filter => {
+                    setTimeFilter(filter);
+                    setCurrentPage(1);
+                }}
+            />
             <div className="pointer-events-none select-none">
                 <Image
                     src="/decoration/floor-grid.svg"

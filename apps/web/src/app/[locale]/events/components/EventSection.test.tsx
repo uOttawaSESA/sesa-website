@@ -124,5 +124,21 @@ describe("EventSection", () => {
             }
             expect(seen).toEqual(events.map(e => e.title));
         });
+
+        it("goes back to the first page when a filter changes", async () => {
+            const { user } = renderEvents(events);
+            await screen.findByText("Event 1");
+            const firstPage = shown();
+
+            await nextPage(user);
+            expect(shown()).not.toEqual(firstPage);
+            await pickTime(user, t.time_filter_upcoming);
+            expect(shown()).toEqual(firstPage);
+
+            await nextPage(user);
+            expect(shown()).not.toEqual(firstPage);
+            await pickType(user, t.event_type.workshop);
+            expect(shown()).toEqual(firstPage);
+        });
     });
 });
