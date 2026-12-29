@@ -2,6 +2,7 @@ import type { ResourceFilters, ResourceSorts } from "@repo/api/routers/resource"
 import { createTestDb, publicCaller, SEED_RESOURCES } from "@repo/api/test/helpers";
 import { resources } from "@repo/db/schema";
 import type { MappedResource, NewResource } from "@repo/db/types";
+import { type SQL, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 
 const t = await createTestDb();
@@ -15,7 +16,15 @@ const SEVERAL_PAGES = 40;
  * Insert resources with defaults for the fields a test doesn't care about. `category` is required:
  * tests give their rows one of their own and filter by it, so they only see those rows
  */
-const insertResources = (rows: Array<Partial<NewResource> & { category: string }>) =>
+const insertResources = (
+    rows: Array<
+        Partial<Omit<NewResource, "createdAt" | "updatedAt">> & {
+            category: string;
+            createdAt?: Date | SQL;
+            updatedAt?: Date | SQL;
+        }
+    >,
+) =>
     t.db
         .insert(resources)
         .values(
@@ -243,6 +252,30 @@ describe("sorting and pagination", async () => {
             );
             expectSortedAndComplete(pages.flat());
         });
+    });
+
+    it.each([
+        "created_asc",
+        "created_desc",
+        "updated_asc",
+        "updated_desc",
+    ] as const)("%s keeps dates less than a millisecond apart in order", async sort => {
+        const category = `test-microseconds-${sort}`;
+        // Set in SQL: a JS date (and PGlite's clock) only has milliseconds
+        const at = (i: number) =>
+            sql`'2026-01-01T00:00:00Z'::timestamptz + ${i} * interval '1 microsecond'`;
+        const inserted = await insertResources(
+            Array.from({ length: SEVERAL_PAGES }, (_, i) => ({
+                category,
+                title: `${i}`,
+                createdAt: at(i),
+                updatedAt: at(i),
+            })),
+        );
+
+        const rows = (await allCursorPages(sort, { category })).flat();
+        const expected = inserted.map(r => r.title);
+        expect(titles(rows)).toEqual(sort.endsWith("asc") ? expected : expected.reverse());
     });
 
     it("ends after a page that is exactly full", async () => {
