@@ -1,5 +1,5 @@
 import { createCaller } from "@repo/api/admin";
-import { actorFor, createTestContext, createTestDb } from "@repo/api/admin/test/helpers";
+import { actorFor, createTestContext } from "@repo/api/admin/test/helpers";
 import {
     authorizedProcedure,
     baseProcedure,
@@ -7,6 +7,7 @@ import {
     createTRPCRouter,
     protectedProcedure,
 } from "@repo/api/admin/trpc";
+import { createTestDb } from "@repo/api/test/helpers";
 import { afterAll, describe, expect, it } from "vitest";
 
 const t = await createTestDb();

@@ -1,5 +1,5 @@
 import { loadActor } from "@repo/api/admin/actor";
-import { createTestDb, SEED_MEMBERS } from "@repo/api/admin/test/helpers";
+import { createTestDb, SEED_MEMBERS } from "@repo/api/test/helpers";
 import { afterAll, describe, expect, it } from "vitest";
 
 const t = await createTestDb();
