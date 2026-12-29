@@ -300,11 +300,8 @@ export const SearchFilterBar: React.FC<SearchFilterBarProps> = ({
                                                     defaultValue={filterOptions.accessibility ?? []}
                                                     onValueChange={(values: string[]) => {
                                                         setFilterOptions({
-                                                            ...filterOptions,
                                                             accessibility:
-                                                                values.length > 0
-                                                                    ? values
-                                                                    : undefined,
+                                                                values.length > 0 ? values : null,
                                                         });
                                                     }}
                                                     placeholder={filterPlaceholders.accessibility}
@@ -474,12 +471,11 @@ export const SearchFilterBar: React.FC<SearchFilterBarProps> = ({
                                                     };
                                                 }[]
                                             }
-                                            value={filterOptions.accessibility ?? []}
+                                            defaultValue={filterOptions.accessibility ?? []}
                                             onValueChange={(values: string[]) => {
                                                 setFilterOptions({
-                                                    ...filterOptions,
                                                     accessibility:
-                                                        values.length > 0 ? values : undefined,
+                                                        values.length > 0 ? values : null,
                                                 });
                                             }}
                                             placeholder={filterPlaceholders.accessibility}

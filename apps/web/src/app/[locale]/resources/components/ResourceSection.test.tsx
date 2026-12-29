@@ -1,5 +1,5 @@
 import { screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderPage } from "@/test/render";
 import type { RouterInputs, RouterOutputs } from "@/trpc/react";
 import en from "../../../../../i18n/en.json";
@@ -65,6 +65,9 @@ const pick = async (user: User, current: string, option: string) => {
     await user.click(dropdown);
     await user.click(await screen.findByRole("option", { name: option }));
 };
+
+const CC = "closed captions [cc]";
+const SCREEN_READER = "screen reader compatible";
 
 describe("ResourceSection", () => {
     it("reads filters, sort and search from the URL", async () => {
@@ -159,6 +162,61 @@ describe("ResourceSection", () => {
 
         await waitFor(() => expect(searchParams()).toEqual({ search: "graphs" }));
         await waitFor(() => expect(lastRequest().filters).toEqual({}));
+    });
+
+    it("clears the accessibility filter while the menu is open", async () => {
+        const { user, searchParams } = await renderResources(
+            `?format=video&accessibility=${encodeURIComponent(CC)}`,
+        );
+        await openFilters(user);
+        await user.click(screen.getByText(t.clear_filters));
+        await waitFor(() => expect(searchParams()).toEqual({}));
+    });
+
+    describe.each([
+        ["desktop", 1024],
+        ["mobile", 500],
+    ])("accessibility filter on %s", (_, width) => {
+        beforeEach(() => void vi.stubGlobal("innerWidth", width));
+        afterEach(() => void vi.unstubAllGlobals());
+
+        /** Toggle an option. The dropdown stays open between calls */
+        const toggle = async (user: User, name: string) =>
+            user.click(await screen.findByRole("option", { name: new RegExp(`^${name}`) }));
+        const openAccessibility = async (user: User) => {
+            await openFilters(user);
+            await user.click(screen.getByRole("combobox", { name: /^Multi-select/ }));
+        };
+
+        it("updates the URL and the results", async () => {
+            const { user, searchParams } = await renderResources("?format=video");
+            await openAccessibility(user);
+
+            await toggle(user, t.filter_accessibility_cc);
+            await waitFor(() =>
+                expect(searchParams()).toMatchObject({ format: "video", accessibility: CC }),
+            );
+            await waitFor(() =>
+                expect(lastRequest().filters).toEqual({ format: "video", accessibility: [CC] }),
+            );
+
+            await toggle(user, t.filter_accessibility_cc);
+            await waitFor(() => expect(searchParams()).not.toHaveProperty("accessibility"));
+            await waitFor(() => expect(lastRequest().filters).toEqual({ format: "video" }));
+        });
+
+        it("adds to the options in the URL", async () => {
+            const { user } = await renderResources(`?accessibility=${encodeURIComponent(CC)}`);
+            expect(lastRequest().filters).toEqual({ accessibility: [CC] });
+
+            await openAccessibility(user);
+            await toggle(user, t.filter_accessibility_screenreader);
+            await waitFor(() =>
+                expect(lastRequest().filters.accessibility).toEqual(
+                    expect.arrayContaining([CC, SCREEN_READER]),
+                ),
+            );
+        });
     });
 
     it("filters by a card's course when its badge is clicked", async () => {

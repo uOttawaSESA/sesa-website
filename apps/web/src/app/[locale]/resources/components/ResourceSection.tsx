@@ -3,6 +3,7 @@ import type { ResourceFilters, ResourceSorts } from "@repo/api/routers/resource"
 import { useTranslations } from "next-intl";
 import {
     createParser,
+    parseAsArrayOf,
     parseAsString,
     parseAsStringLiteral,
     useQueryState,
@@ -60,6 +61,7 @@ const ResourceSection = () => {
         format: parseAsString,
         locale: parseAsStringLiteral(["en", "fr"] as const),
         tier: parseAsTier,
+        accessibility: parseAsArrayOf(parseAsString),
     }) satisfies [ResourceFilters, unknown];
 
     const [sortOption, setSortOption] = useQueryState<ResourceSorts>(
