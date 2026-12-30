@@ -48,3 +48,5 @@ export const LogSchema = z.object({
     details: z.record(z.string(), z.unknown()).optional(),
 });
 export type Log = z.infer<typeof LogSchema>;
+
+export const messageResponseSchema = z.object({ id: z.string() });

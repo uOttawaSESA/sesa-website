@@ -4,12 +4,13 @@ import { Routes } from "discord-api-types/v10";
 import * as z from "zod";
 import type { DiscordConfig, ServerConfig, ServerKey, TeamKey } from "./config.js";
 import { getErrorMessage } from "./rest.js";
+import { messageResponseSchema } from "./types.js";
 
-const GuildSchema = z.object({ id: z.string() });
-const ChannelSchema = z.array(z.object({ id: z.string() }));
+const GuildSchema = messageResponseSchema;
+const ChannelSchema = z.array(messageResponseSchema);
 const RoleSchema = z.array(z.object({ id: z.string(), position: z.number() }));
 const MemberSchema = z.object({ roles: z.array(z.string()) });
-const CurrentUserSchema = z.object({ id: z.string() });
+const CurrentUserSchema = messageResponseSchema;
 
 export interface ServerHealth {
     server: ServerKey;

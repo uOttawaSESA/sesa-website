@@ -14,13 +14,10 @@ export interface MemberServerResult {
 }
 
 const LEAD_EXCLUDED_TEAMS: TeamKey[] = ["codirectors", "advisors"];
-const MANAGED_NICKNAME_SUFFIXES = new Set(
-    Object.values(nicknameLabels).flatMap(label => [
-        `[${label}]`,
-        `[${label} Team]`,
-        `[${label} Lead]`,
-    ]),
-);
+const MANAGED_NICKNAME_SUFFIXES = Object.values(nicknameLabels)
+    .flatMap(label => [`[${label}]`, `[${label} Team]`, `[${label} Lead]`])
+    .sort((a, b) => b.length - a.length);
+
 const GuildMemberResponseSchema = z.object({
     nick: z.string().nullable().optional(),
     roles: z.array(z.string()),
@@ -29,6 +26,9 @@ const GuildMemberResponseSchema = z.object({
         global_name: z.string().nullable().optional(),
     }),
 });
+
+type GuildMemberResponse = z.infer<typeof GuildMemberResponseSchema>;
+type MemberTarget = Pick<Member, "teamKey" | "roleKey">;
 
 function isLeadRole(roleKey: RoleKey, teamKey: TeamKey): boolean {
     return roleKey === "lead" && !LEAD_EXCLUDED_TEAMS.includes(teamKey);
@@ -46,29 +46,28 @@ function stripManagedNicknameSuffix(nickname: string | null): string | null {
     return nickname;
 }
 
-function getNickname(
-    member: z.infer<typeof GuildMemberResponseSchema>,
-    input: Pick<Member, "teamKey" | "roleKey">,
-): string {
-    const currentName =
-        (member.nick === undefined || member.nick === null
-            ? null
-            : stripManagedNicknameSuffix(member.nick)) ??
+function getNickname(member: GuildMemberResponse, target: MemberTarget): string {
+    const baseName = (
+        (member.nick == null ? null : stripManagedNicknameSuffix(member.nick)) ??
         member.user.global_name ??
-        member.user.username;
-    const label = nicknameLabels[input.teamKey];
-    const level =
-        input.teamKey === "codirectors" || input.teamKey === "advisors"
-            ? ""
-            : input.roleKey === "member"
-              ? " Team"
-              : " Lead";
+        member.user.username
+    ).trimEnd();
+    const label = nicknameLabels[target.teamKey];
+    const level = LEAD_EXCLUDED_TEAMS.includes(target.teamKey)
+        ? ""
+        : isLeadRole(target.roleKey, target.teamKey)
+          ? " Lead"
+          : " Team";
     const suffix = ` [${label}${level}]`;
     const baseLimit = Math.max(0, 32 - [...suffix].length);
-    return `${[...currentName].slice(0, baseLimit).join("")}${suffix}`;
+    return `${[...baseName].slice(0, baseLimit).join("")}${suffix}`;
 }
 
-function getDesiredRoles(currentRoles: string[], input: Member, config: ServerConfig): string[] {
+function getDesiredRoles(
+    currentRoles: readonly string[],
+    target: MemberTarget,
+    config: ServerConfig,
+): string[] {
     const managedRoleIds = new Set([
         config.requiredRoleId,
         ...Object.values(config.teamRoleIds),
@@ -76,16 +75,36 @@ function getDesiredRoles(currentRoles: string[], input: Member, config: ServerCo
     ]);
     const roles = new Set(currentRoles.filter(roleId => !managedRoleIds.has(roleId)));
     roles.add(config.requiredRoleId);
-    roles.add(config.teamRoleIds[input.teamKey]);
-    if (isLeadRole(input.roleKey, input.teamKey)) roles.add(config.leadRoleId);
+    roles.add(config.teamRoleIds[target.teamKey]);
+    if (isLeadRole(target.roleKey, target.teamKey)) {
+        roles.add(config.leadRoleId);
+    }
     return [...roles];
+}
+
+function getRetiredRoles(currentRoles: readonly string[], config: ServerConfig): string[] {
+    const managedRoleIds = new Set([...Object.values(config.teamRoleIds), config.leadRoleId]);
+    const roles = new Set(currentRoles.filter(roleId => !managedRoleIds.has(roleId)));
+    roles.add(config.requiredRoleId);
+    roles.add(config.teamRoleIds.advisors);
+    return [...roles];
+}
+
+function haveSameRoles(currentRoles: readonly string[], desiredRoles: readonly string[]): boolean {
+    const currentSet = new Set(currentRoles);
+    const desiredSet = new Set(desiredRoles);
+    if (currentSet.size !== desiredSet.size) return false;
+    for (const roleId of desiredSet) {
+        if (!currentSet.has(roleId)) return false;
+    }
+    return true;
 }
 
 async function fetchMember(
     rest: REST,
     guildId: string,
     discordId: string,
-): Promise<z.infer<typeof GuildMemberResponseSchema> | null> {
+): Promise<GuildMemberResponse | null> {
     try {
         const response = await rest.get(Routes.guildMember(guildId, discordId));
         return GuildMemberResponseSchema.parse(response);
@@ -97,55 +116,25 @@ async function fetchMember(
     }
 }
 
-async function syncInServer(
-    rest: REST,
-    input: Member,
-    server: ServerKey,
-    config: ServerConfig,
-): Promise<MemberServerResult> {
-    try {
-        const member = await fetchMember(rest, config.guildId, input.discordId);
-        if (!member) return { server, status: "skipped" };
-
-        const roles = getDesiredRoles(member.roles, input, config);
-        const nick = getNickname(member, input);
-        const existingRoles = [...member.roles].sort();
-        const desiredRoles = [...roles].sort();
-        if (existingRoles.join(",") === desiredRoles.join(",") && member.nick === nick) {
-            return { server, status: "synced" };
-        }
-
-        const body: RESTPatchAPIGuildMemberJSONBody = { roles, nick };
-        await rest.patch(Routes.guildMember(config.guildId, input.discordId), { body });
-        return { server, status: "synced" };
-    } catch (error) {
-        return { server, status: "failed", error: getErrorMessage(error) };
-    }
-}
-
-async function retireInServer(
+async function applyMemberUpdate(
     rest: REST,
     discordId: string,
     server: ServerKey,
     config: ServerConfig,
+    target: MemberTarget,
+    resolveRoles: (currentRoles: readonly string[], serverConfig: ServerConfig) => string[],
 ): Promise<MemberServerResult> {
     try {
         const member = await fetchMember(rest, config.guildId, discordId);
         if (!member) return { server, status: "skipped" };
 
-        const managedRoleIds = new Set([...Object.values(config.teamRoleIds), config.leadRoleId]);
-        const roles = new Set(member.roles.filter(roleId => !managedRoleIds.has(roleId)));
-        roles.add(config.requiredRoleId);
-        roles.add(config.teamRoleIds.advisors);
-
-        const nick = getNickname(member, { teamKey: "advisors", roleKey: "member" });
-        const rolesUnchanged =
-            roles.size === member.roles.length && member.roles.every(roleId => roles.has(roleId));
-        if (member.nick === nick && rolesUnchanged) {
+        const roles = resolveRoles(member.roles, config);
+        const nick = getNickname(member, target);
+        if (haveSameRoles(member.roles, roles) && member.nick === nick) {
             return { server, status: "synced" };
         }
 
-        const body: RESTPatchAPIGuildMemberJSONBody = { roles: [...roles], nick };
+        const body: RESTPatchAPIGuildMemberJSONBody = { roles, nick };
         await rest.patch(Routes.guildMember(config.guildId, discordId), { body });
         return { server, status: "synced" };
     } catch (error) {
@@ -167,7 +156,15 @@ export function syncMember(
     config: DiscordConfig,
 ): Promise<MemberServerResult[]> {
     return acrossServers(
-        (server, serverConfig) => syncInServer(rest, input, server, serverConfig),
+        (server, serverConfig) =>
+            applyMemberUpdate(
+                rest,
+                input.discordId,
+                server,
+                serverConfig,
+                input,
+                (currentRoles, cfg) => getDesiredRoles(currentRoles, input, cfg),
+            ),
         config,
     );
 }
@@ -177,8 +174,17 @@ export function retireMember(
     discordId: string,
     config: DiscordConfig,
 ): Promise<MemberServerResult[]> {
+    const retiredTarget: MemberTarget = { teamKey: "advisors", roleKey: "member" };
     return acrossServers(
-        (server, serverConfig) => retireInServer(rest, discordId, server, serverConfig),
+        (server, serverConfig) =>
+            applyMemberUpdate(
+                rest,
+                discordId,
+                server,
+                serverConfig,
+                retiredTarget,
+                getRetiredRoles,
+            ),
         config,
     );
 }

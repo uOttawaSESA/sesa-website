@@ -1,10 +1,7 @@
 import type { REST } from "@discordjs/rest";
 import { Routes } from "discord-api-types/v10";
-import * as z from "zod";
 import { DISCORD_MAX_MESSAGE_LENGTH, splitTextByBudget } from "./discord-message.js";
-import type { Log } from "./types.js";
-
-const messageResponseSchema = z.object({ id: z.string() });
+import { type Log, messageResponseSchema } from "./types.js";
 
 const JSON_FENCE_OPEN = "```json";
 const JSON_FENCE_CLOSE = "```";

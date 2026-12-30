@@ -4,18 +4,23 @@ import {
     GuildScheduledEventEntityType,
     GuildScheduledEventPrivacyLevel,
     MessageFlags,
+    RESTJSONErrorCodes,
     type RESTPatchAPIChannelMessageJSONBody,
     type RESTPatchAPIGuildScheduledEventJSONBody,
     type RESTPostAPIChannelMessageJSONBody,
     type RESTPostAPIGuildScheduledEventJSONBody,
     Routes,
 } from "discord-api-types/v10";
-import * as z from "zod";
 import type { DiscordConfig, ServerConfig, ServerKey } from "./config.js";
 import { DISCORD_MAX_MESSAGE_LENGTH } from "./discord-message.js";
 import { downloadEventImage, toDiscordImageDataUri } from "./image.js";
-import { getDiscordErrorStatus, getErrorMessage, getRetryAfter } from "./rest.js";
-import type { Event } from "./types.js";
+import {
+    getDiscordErrorCode,
+    getDiscordErrorStatus,
+    getErrorMessage,
+    getRetryAfter,
+} from "./rest.js";
+import { type Event, messageResponseSchema } from "./types.js";
 
 export interface EventPublicationIds {
     publicAnnouncementMessageId: string | null;
@@ -40,6 +45,15 @@ export interface EventPublishResult {
     failures: EventPublicationFailure[];
     retryAfterMs?: number;
 }
+export type EventDeletionResult = EventPublishResult;
+
+interface PublicationItem {
+    field: EventPublicationField;
+    server: ServerKey;
+    stage: EventPublicationStage;
+    create: () => Promise<string>;
+    edit: (id: string) => Promise<unknown>;
+}
 
 const EMPTY_PUBLICATION: EventPublicationIds = {
     publicAnnouncementMessageId: null,
@@ -48,8 +62,58 @@ const EMPTY_PUBLICATION: EventPublicationIds = {
     internalScheduledEventId: null,
 };
 
+const SCHEDULED_EVENT_NAME_MAX_LENGTH = 100;
+const SCHEDULED_EVENT_LOCATION_MAX_LENGTH = 100;
+const DISCORD_EVENT_DESCRIPTION_MAX_LENGTH = 1000;
+const LONGEST_SNOWFLAKE = "0".repeat(20);
+
+function createFailureLog() {
+    const failures: EventPublicationFailure[] = [];
+    let retryAfterMs: number | undefined;
+
+    return {
+        record(server: ServerKey, stage: EventPublicationStage, error: unknown): void {
+            failures.push({ server, stage, message: getErrorMessage(error) });
+            const retryAfter = getRetryAfter(error);
+            if (retryAfter !== undefined) {
+                retryAfterMs = Math.max(retryAfterMs ?? 0, retryAfter);
+            }
+        },
+        toResult(ids: EventPublicationIds): EventPublishResult {
+            return { ids, failures, retryAfterMs };
+        },
+    };
+}
+
+/** Runs saves one at a time, in case the store cannot handle concurrent writes. */
+function serializeSaves(save: SaveEventPublication): SaveEventPublication {
+    let queue: Promise<unknown> = Promise.resolve();
+
+    return (field, id) => {
+        const result = queue.then(() => save(field, id));
+        queue = result.catch(() => {});
+        return result;
+    };
+}
+
+function isMissingResource(error: unknown): boolean {
+    const code = getDiscordErrorCode(error);
+    return (
+        code === RESTJSONErrorCodes.UnknownMessage ||
+        code === RESTJSONErrorCodes.UnknownGuildScheduledEvent
+    );
+}
+
+function getMessageUrl(server: ServerConfig, messageId: string): string {
+    return `https://discord.com/channels/${server.guildId}/${server.eventChannelId}/${messageId}`;
+}
+
 function getTimestamp(date: Date): string {
     return `<t:${Math.floor(date.getTime() / 1000)}:F>`;
+}
+
+function getEventTypeLabel(event: Event): string {
+    return event.type.charAt(0).toUpperCase() + event.type.slice(1);
 }
 
 function getPing(event: Event): {
@@ -70,10 +134,14 @@ function getPing(event: Event): {
 }
 
 function getAnnouncementContent(event: Event): string {
-    const regLine = event.registrationUrl ? `\n### 📝 __Register__: ${event.registrationUrl}` : "";
-    const formattedType = event.type.charAt(0).toUpperCase() + event.type.slice(1);
+    const registrationLine = event.registrationUrl
+        ? `\n### 📝 __Register__: ${event.registrationUrl}`
+        : "";
+
     return [
-        `# 📣 ${formattedType}: ${event.titleEn} / ${event.titleFr}`,
+        getPing(event).content,
+        "",
+        `# 📣 ${getEventTypeLabel(event)}: ${event.titleEn} / ${event.titleFr}`,
         "",
         "## 📖 **Details**:",
         event.descriptionEn,
@@ -81,147 +149,193 @@ function getAnnouncementContent(event: Event): string {
         event.descriptionFr,
         "",
         `### 📅 __When__: ${getTimestamp(event.startTime)}`,
-        `### 📍 __Where__: ${event.location}${regLine}`,
+        `### 📍 __Where__: ${event.location}${registrationLine}`,
     ].join("\n");
 }
 
-function getAnnouncementBody(
-    event: Event,
-    imageFilename: string,
-    includePing: boolean,
-): RESTPostAPIChannelMessageJSONBody & RESTPatchAPIChannelMessageJSONBody {
-    const ping = getPing(event);
-    const body = `${ping.content}\n\n${getAnnouncementContent(event)}`;
-
-    if (body.length > DISCORD_MAX_MESSAGE_LENGTH) {
-        throw new Error(
-            `Announcement message exceeds Discord's ${DISCORD_MAX_MESSAGE_LENGTH}-character limit`,
-        );
-    }
-
-    return {
-        content: body,
-        flags: MessageFlags.SuppressEmbeds,
-        allowed_mentions: includePing ? ping.allowed_mentions : { parse: [] },
-        attachments: [{ id: 0, filename: imageFilename }],
-    };
+function getAttendanceContent(event: Event, announcementUrl: string): string {
+    return [
+        "@everyone",
+        "",
+        `## We're hosting a new ${getEventTypeLabel(event)}: ${event.titleEn} / ${event.titleFr}!`,
+        "",
+        `### When: ${getTimestamp(event.startTime)}`,
+        `### Where: ${event.location}`,
+        "",
+        `For more information, see the announcement: ${announcementUrl}`,
+        "",
+        "Please React ✅ if you will be attending.",
+    ].join("\n");
 }
 
-function getScheduledEventBody(
-    event: Event,
-    imageData: string,
-    announcementUrl: string | null,
-): RESTPostAPIGuildScheduledEventJSONBody & RESTPatchAPIGuildScheduledEventJSONBody {
-    const description = [
+function getScheduledEventDescription(event: Event, announcementUrl: string | null): string {
+    return [
         announcementUrl ? `See the event announcement: ${announcementUrl}` : "",
         event.registrationUrl ? `Registration: ${event.registrationUrl}` : "",
     ]
         .filter(Boolean)
         .join("\n");
+}
+
+function validateEvent(event: Event, publicServer: ServerConfig): EventPublicationFailure[] {
+    // The real announcement URL does not exist yet, so measure with the longest possible one.
+    const announcementUrl = getMessageUrl(publicServer, LONGEST_SNOWFLAKE);
+    const description = getScheduledEventDescription(event, announcementUrl);
+    const failures: EventPublicationFailure[] = [];
+
+    const checkLength = (
+        server: ServerKey,
+        stage: EventPublicationStage,
+        label: string,
+        value: string,
+        maxLength: number,
+    ) => {
+        if (value.length > maxLength) {
+            const message = `${label} exceeds Discord's ${maxLength}-character limit (${value.length})`;
+            failures.push({ server, stage, message });
+        }
+    };
+
+    checkLength(
+        "public",
+        "announcement",
+        "Announcement message",
+        getAnnouncementContent(event),
+        DISCORD_MAX_MESSAGE_LENGTH,
+    );
+    checkLength(
+        "internal",
+        "attendance post",
+        "Attendance message",
+        getAttendanceContent(event, announcementUrl),
+        DISCORD_MAX_MESSAGE_LENGTH,
+    );
+
+    for (const server of ["public", "internal"] as const) {
+        const stage = "scheduled event";
+        checkLength(server, stage, "Event name", event.titleEn, SCHEDULED_EVENT_NAME_MAX_LENGTH);
+        checkLength(
+            server,
+            stage,
+            "Event location",
+            event.location,
+            SCHEDULED_EVENT_LOCATION_MAX_LENGTH,
+        );
+        checkLength(
+            server,
+            stage,
+            "Event description",
+            description,
+            DISCORD_EVENT_DESCRIPTION_MAX_LENGTH,
+        );
+    }
+
+    return failures;
+}
+
+function getAnnouncementItem(
+    rest: REST,
+    event: Event,
+    server: ServerConfig,
+    image: Awaited<ReturnType<typeof downloadEventImage>>,
+    shouldPing: boolean,
+): PublicationItem {
+    const body = {
+        content: getAnnouncementContent(event),
+        flags: MessageFlags.SuppressEmbeds,
+        attachments: [{ id: 0, filename: image.filename }],
+    } satisfies RESTPostAPIChannelMessageJSONBody & RESTPatchAPIChannelMessageJSONBody;
+    const files = [{ data: image.bytes, name: image.filename }];
+    const allowed_mentions = shouldPing ? getPing(event).allowed_mentions : { parse: [] };
 
     return {
+        field: "publicAnnouncementMessageId",
+        server: "public",
+        stage: "announcement",
+        create: async () => {
+            const response = await rest.post(Routes.channelMessages(server.eventChannelId), {
+                body: { ...body, allowed_mentions },
+                files,
+            });
+            return messageResponseSchema.parse(response).id;
+        },
+        edit: id =>
+            rest.patch(Routes.channelMessage(server.eventChannelId, id), {
+                body: {
+                    ...body,
+                    embeds: [],
+                    allowed_mentions,
+                },
+                files,
+            }),
+    };
+}
+
+function getScheduledEventItem(
+    rest: REST,
+    event: Event,
+    serverKey: ServerKey,
+    server: ServerConfig,
+    imageData: string,
+    announcementUrl: string | null,
+): PublicationItem {
+    const body = {
         name: event.titleEn,
-        description,
+        description: getScheduledEventDescription(event, announcementUrl),
         privacy_level: GuildScheduledEventPrivacyLevel.GuildOnly,
         entity_type: GuildScheduledEventEntityType.External,
         entity_metadata: { location: event.location },
         scheduled_start_time: event.startTime.toISOString(),
         scheduled_end_time: event.endTime.toISOString(),
         image: imageData,
+    } satisfies RESTPostAPIGuildScheduledEventJSONBody & RESTPatchAPIGuildScheduledEventJSONBody;
+
+    return {
+        field: serverKey === "public" ? "publicScheduledEventId" : "internalScheduledEventId",
+        server: serverKey,
+        stage: "scheduled event",
+        create: async () => {
+            const response = await rest.post(Routes.guildScheduledEvents(server.guildId), { body });
+            return messageResponseSchema.parse(response).id;
+        },
+        edit: id => rest.patch(Routes.guildScheduledEvent(server.guildId, id), { body }),
     };
 }
 
-async function createOrEditAnnouncement(
+function getAttendanceItem(
     rest: REST,
     event: Event,
-    serverConfig: ServerConfig,
-    messageId: string | null,
-    image: Awaited<ReturnType<typeof downloadEventImage>>,
-    includePing: boolean,
-): Promise<string> {
-    const body = getAnnouncementBody(event, image.filename, includePing);
-    const files = [{ data: image.bytes, name: image.filename }];
-
-    if (messageId) {
-        await rest.patch(Routes.channelMessage(serverConfig.eventChannelId, messageId), {
-            body: { ...body, embeds: [] },
-            files,
-        });
-        return messageId;
-    }
-
-    const response = await rest.post(Routes.channelMessages(serverConfig.eventChannelId), {
-        body,
-        files,
-    });
-    return z.object({ id: z.string() }).parse(response).id;
-}
-
-async function createOrEditScheduledEvent(
-    rest: REST,
-    event: Event,
-    serverConfig: ServerConfig,
-    eventId: string | null,
-    imageData: string,
+    server: ServerConfig,
     announcementUrl: string | null,
-): Promise<string> {
-    const body = getScheduledEventBody(event, imageData, announcementUrl);
-    if (eventId) {
-        await rest.patch(Routes.guildScheduledEvent(serverConfig.guildId, eventId), { body });
-        return eventId;
-    }
-
-    const response = await rest.post(Routes.guildScheduledEvents(serverConfig.guildId), { body });
-    return z.object({ id: z.string() }).parse(response).id;
-}
-
-async function createOrEditAttendanceMessage(
-    rest: REST,
-    event: Event,
-    serverConfig: ServerConfig,
-    messageId: string | null,
-    publicAnnouncementUrl: string,
-): Promise<string> {
-    const formattedType = event.type.charAt(0).toUpperCase() + event.type.slice(1);
-    const content = [
-        "@everyone",
-        "",
-        `## We're hosting a new ${formattedType}: ${event.titleEn} / ${event.titleFr}!`,
-        "",
-        `### When: ${getTimestamp(event.startTime)}`,
-        `### Where: ${event.location}`,
-        "",
-        `For more information, see the announcement: ${publicAnnouncementUrl}`,
-        "",
-        "Please React ✅ if you will be attending.",
-    ].join("\n");
-
-    if (content.length > DISCORD_MAX_MESSAGE_LENGTH) {
-        throw new Error(
-            `Internal attendance message exceeds Discord's ${DISCORD_MAX_MESSAGE_LENGTH}-character limit`,
-        );
-    }
-
-    if (messageId) {
-        await rest.patch(Routes.channelMessage(serverConfig.eventChannelId, messageId), {
-            body: {
-                content,
-                embeds: [],
-                flags: MessageFlags.SuppressEmbeds,
-                allowed_mentions: { parse: [] },
-            },
-        });
-        return messageId;
-    }
-
-    const response = await rest.post(Routes.channelMessages(serverConfig.eventChannelId), {
-        body: {
-            content,
+    shouldPing: boolean,
+): PublicationItem {
+    const getBody = () => {
+        if (!announcementUrl) {
+            throw new Error("Public announcement is unavailable; attendance post was skipped");
+        }
+        return {
+            content: getAttendanceContent(event, announcementUrl),
             flags: MessageFlags.SuppressEmbeds,
-            allowed_mentions: { parse: [AllowedMentionsTypes.Everyone] },
+        } as const;
+    };
+    const allowed_mentions = {
+        parse: shouldPing ? [AllowedMentionsTypes.Everyone] : [],
+    };
+    return {
+        field: "internalAttendanceMessageId",
+        server: "internal",
+        stage: "attendance post",
+        create: async () => {
+            const response = await rest.post(Routes.channelMessages(server.eventChannelId), {
+                body: { ...getBody(), allowed_mentions },
+            });
+            return messageResponseSchema.parse(response).id;
         },
-    });
-    return z.object({ id: z.string() }).parse(response).id;
+        edit: async id =>
+            rest.patch(Routes.channelMessage(server.eventChannelId, id), {
+                body: { ...getBody(), embeds: [], allowed_mentions },
+            }),
+    };
 }
 
 async function addReaction(
@@ -243,176 +357,152 @@ export async function publishEvent(
     save: SaveEventPublication = async () => {},
 ): Promise<EventPublishResult> {
     const ids = { ...existing };
-    const failures: EventPublicationFailure[] = [];
-    let retryAfterMs: number | undefined;
-    const recordFailure = (server: ServerKey, stage: EventPublicationStage, error: unknown) => {
-        failures.push({ server, stage, message: getErrorMessage(error) });
-        const retryAfter = getRetryAfter(error);
-        if (retryAfter !== undefined) {
-            retryAfterMs = Math.max(retryAfterMs ?? 0, retryAfter);
-        }
-    };
-
-    const image = await downloadEventImage(event.imageUrl, config.imageHosts);
-    const imageData = toDiscordImageDataUri(image);
+    const log = createFailureLog();
+    const persist = serializeSaves(save);
     const publicServer = config.servers.public;
     const internalServer = config.servers.internal;
 
-    try {
-        ids.publicAnnouncementMessageId = await createOrEditAnnouncement(
+    const validationFailures = validateEvent(event, publicServer);
+    if (validationFailures.length > 0) {
+        return { ids, failures: validationFailures };
+    }
+
+    const image = await downloadEventImage(event.imageUrl, config.imageHosts);
+    const imageData = toDiscordImageDataUri(image);
+
+    /** Returns the published ID, even if saving it failed. */
+    const publish = async (item: PublicationItem): Promise<string | null> => {
+        const { field, server, stage } = item;
+        let id = ids[field];
+
+        try {
+            if (id) {
+                try {
+                    await item.edit(id);
+                } catch (error) {
+                    if (!isMissingResource(error)) throw error;
+                    ids[field] = id = null;
+                }
+            }
+            id ??= await item.create();
+            ids[field] = id;
+        } catch (error) {
+            log.record(server, stage, error);
+            return null;
+        }
+
+        try {
+            await persist(field, id);
+        } catch (error) {
+            log.record(server, stage, error);
+        }
+        return id;
+    };
+
+    const publishWithReaction = async (
+        item: PublicationItem,
+        channelId: string,
+        emoji: string,
+    ): Promise<void> => {
+        const id = await publish(item);
+        if (!id) return;
+
+        try {
+            await addReaction(rest, channelId, id, emoji);
+        } catch (error) {
+            log.record(item.server, item.stage, error);
+        }
+    };
+
+    await publishWithReaction(
+        getAnnouncementItem(
             rest,
             event,
             publicServer,
-            ids.publicAnnouncementMessageId,
             image,
-            ids.publicAnnouncementMessageId === null,
-        );
-        await save("publicAnnouncementMessageId", ids.publicAnnouncementMessageId);
-        await addReaction(rest, publicServer.eventChannelId, ids.publicAnnouncementMessageId, "🔥");
-    } catch (error) {
-        recordFailure("public", "announcement", error);
-    }
+            !existing.publicAnnouncementMessageId,
+        ),
+        publicServer.eventChannelId,
+        "🔥",
+    );
 
-    const announcementId = ids.publicAnnouncementMessageId;
-    const announcementUrl = announcementId
-        ? `https://discord.com/channels/${publicServer.guildId}/${publicServer.eventChannelId}/${announcementId}`
+    const announcementUrl = ids.publicAnnouncementMessageId
+        ? getMessageUrl(publicServer, ids.publicAnnouncementMessageId)
         : null;
-    const tasks: {
-        server: ServerKey;
-        stage: EventPublicationStage;
-        run: () => Promise<void>;
-    }[] = [
-        {
-            server: "public",
-            stage: "scheduled event",
-            run: async () => {
-                ids.publicScheduledEventId = await createOrEditScheduledEvent(
-                    rest,
-                    event,
-                    publicServer,
-                    ids.publicScheduledEventId,
-                    imageData,
-                    announcementUrl,
-                );
-                await save("publicScheduledEventId", ids.publicScheduledEventId);
-            },
-        },
-        {
-            server: "internal",
-            stage: "scheduled event",
-            run: async () => {
-                ids.internalScheduledEventId = await createOrEditScheduledEvent(
-                    rest,
-                    event,
-                    internalServer,
-                    ids.internalScheduledEventId,
-                    imageData,
-                    announcementUrl,
-                );
-                await save("internalScheduledEventId", ids.internalScheduledEventId);
-            },
-        },
-        {
-            server: "internal",
-            stage: "attendance post",
-            run: async () => {
-                if (!announcementId || !announcementUrl) {
-                    throw new Error(
-                        "Public announcement was not created; attendance post was skipped",
-                    );
-                }
-                ids.internalAttendanceMessageId = await createOrEditAttendanceMessage(
-                    rest,
-                    event,
-                    internalServer,
-                    ids.internalAttendanceMessageId,
-                    announcementUrl,
-                );
-                await save("internalAttendanceMessageId", ids.internalAttendanceMessageId);
-                await addReaction(
-                    rest,
-                    internalServer.eventChannelId,
-                    ids.internalAttendanceMessageId,
-                    "✅",
-                );
-            },
-        },
-    ];
 
-    const outcomes = await Promise.allSettled(tasks.map(task => task.run()));
-    outcomes.forEach((outcome, index) => {
-        const task = tasks[index];
-        if (outcome.status === "rejected" && task) {
-            recordFailure(task.server, task.stage, outcome.reason);
-        }
-    });
+    await Promise.all([
+        publish(
+            getScheduledEventItem(rest, event, "public", publicServer, imageData, announcementUrl),
+        ),
+        publish(
+            getScheduledEventItem(
+                rest,
+                event,
+                "internal",
+                internalServer,
+                imageData,
+                announcementUrl,
+            ),
+        ),
+        publishWithReaction(
+            getAttendanceItem(
+                rest,
+                event,
+                internalServer,
+                announcementUrl,
+                !existing.internalAttendanceMessageId,
+            ),
+            internalServer.eventChannelId,
+            "✅",
+        ),
+    ]);
 
-    return { ids, failures, retryAfterMs };
+    return log.toResult(ids);
 }
 
 export async function deleteEventPublication(
     rest: REST,
     config: DiscordConfig,
     ids: EventPublicationIds,
-): Promise<{ failures: EventPublicationFailure[]; retryAfterMs?: number }> {
-    const failures: EventPublicationFailure[] = [];
-    let retryAfterMs: number | undefined;
-    const removals: {
-        server: ServerKey;
-        stage: EventPublicationStage;
-        id: string | null;
-        remove: (id: string) => Promise<unknown>;
-    }[] = [
-        {
-            server: "public",
-            stage: "announcement",
-            id: ids.publicAnnouncementMessageId,
-            remove: (id: string) =>
-                rest.delete(Routes.channelMessage(config.servers.public.eventChannelId, id)),
-        },
-        {
-            server: "internal",
-            stage: "attendance post",
-            id: ids.internalAttendanceMessageId,
-            remove: (id: string) =>
-                rest.delete(Routes.channelMessage(config.servers.internal.eventChannelId, id)),
-        },
-        {
-            server: "public",
-            stage: "scheduled event",
-            id: ids.publicScheduledEventId,
-            remove: (id: string) =>
-                rest.delete(Routes.guildScheduledEvent(config.servers.public.guildId, id)),
-        },
-        {
-            server: "internal",
-            stage: "scheduled event",
-            id: ids.internalScheduledEventId,
-            remove: (id: string) =>
-                rest.delete(Routes.guildScheduledEvent(config.servers.internal.guildId, id)),
-        },
-    ];
+): Promise<EventDeletionResult> {
+    const remainingIds = { ...ids };
+    const log = createFailureLog();
+    const { public: publicServer, internal: internalServer } = config.servers;
 
-    await Promise.all(
-        removals.map(async item => {
-            if (!item.id) return;
-            try {
-                await item.remove(item.id);
-            } catch (error) {
-                if (getDiscordErrorStatus(error) !== 404) {
-                    failures.push({
-                        server: item.server,
-                        stage: item.stage,
-                        message: getErrorMessage(error),
-                    });
-                    const retryAfter = getRetryAfter(error);
-                    if (retryAfter !== undefined) {
-                        retryAfterMs = Math.max(retryAfterMs ?? 0, retryAfter);
-                    }
-                }
+    const remove = async (
+        field: EventPublicationField,
+        server: ServerKey,
+        stage: EventPublicationStage,
+        getRoute: (id: string) => `/${string}`,
+    ): Promise<void> => {
+        const id = ids[field];
+        if (!id) return;
+
+        try {
+            await rest.delete(getRoute(id));
+        } catch (error) {
+            if (getDiscordErrorStatus(error) !== 404) {
+                log.record(server, stage, error);
+                return;
             }
-        }),
-    );
+        }
+        remainingIds[field] = null;
+    };
 
-    return { failures, retryAfterMs };
+    await Promise.all([
+        remove("publicAnnouncementMessageId", "public", "announcement", id =>
+            Routes.channelMessage(publicServer.eventChannelId, id),
+        ),
+        remove("internalAttendanceMessageId", "internal", "attendance post", id =>
+            Routes.channelMessage(internalServer.eventChannelId, id),
+        ),
+        remove("publicScheduledEventId", "public", "scheduled event", id =>
+            Routes.guildScheduledEvent(publicServer.guildId, id),
+        ),
+        remove("internalScheduledEventId", "internal", "scheduled event", id =>
+            Routes.guildScheduledEvent(internalServer.guildId, id),
+        ),
+    ]);
+
+    return log.toResult(remainingIds);
 }
