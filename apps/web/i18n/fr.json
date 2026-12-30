@@ -253,6 +253,7 @@
     "resources": {
         "query_state": {
             "pending": "Chargement des ressources…",
+            "no_results": "Aucun résultat ne correspond à cette recherche!",
             "error": "Échec du chargement des ressources."
         },
         "open": "OUVRIR",

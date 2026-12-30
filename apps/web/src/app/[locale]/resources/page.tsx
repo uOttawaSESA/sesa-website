@@ -41,6 +41,7 @@ export default async function Resources() {
     if (locale !== "en" && locale !== "fr") notFound();
     const t = await getTranslations("resources");
 
+    // Must match the initial query in `ResourceSection` to avoid a second fetch
     void api.resource.getCursorPage.prefetchInfinite({
         search: null,
         filters: {
@@ -49,6 +50,7 @@ export default async function Resources() {
             format: null,
             locale: null,
             tier: null,
+            accessibility: null,
         },
         sort: "created_desc",
     });

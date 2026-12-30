@@ -273,6 +273,7 @@
     "resources": {
         "query_state": {
             "pending": "Loading resources…",
+            "no_results": "No results were found matching this search!",
             "error": "Failed to load resources."
         },
         "open": "OPEN",

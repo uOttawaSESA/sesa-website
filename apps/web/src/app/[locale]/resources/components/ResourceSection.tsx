@@ -3,6 +3,7 @@ import type { ResourceFilters, ResourceSorts } from "@repo/api/routers/resource"
 import { useTranslations } from "next-intl";
 import {
     createParser,
+    parseAsArrayOf,
     parseAsString,
     parseAsStringLiteral,
     useQueryState,
@@ -60,6 +61,7 @@ const ResourceSection = () => {
         format: parseAsString,
         locale: parseAsStringLiteral(["en", "fr"] as const),
         tier: parseAsTier,
+        accessibility: parseAsArrayOf(parseAsString),
     }) satisfies [ResourceFilters, unknown];
 
     const [sortOption, setSortOption] = useQueryState<ResourceSorts>(
@@ -159,7 +161,7 @@ const ResourceSection = () => {
                     ) : (
                         <div className="flex h-16 items-center justify-center">
                             <h1 className="font-bold font-heading text-white text-xl">
-                                No results were found matching this search!
+                                {t("query_state.no_results")}
                             </h1>
                         </div>
                     )}
