@@ -54,17 +54,20 @@ function getMemberOutcome(
     }
 }
 
-function toPerServerResult(failures: EventPublicationFailure[]): PerServerResult {
+function toMemberResult(results: Awaited<ReturnType<typeof syncMember>>): PerServerResult {
+    return {
+        internal: getMemberOutcome(results, "internal"),
+        public: getMemberOutcome(results, "public"),
+    };
+}
+
+function toEventResult(failures: EventPublicationFailure[]): PerServerResult {
     const outcomeFor = (server: DiscordServer): ServerOutcome => {
-        const serverFailures = failures.filter(failure => failure.server === server);
-        return serverFailures.length
-            ? {
-                  status: "failed",
-                  error: serverFailures
-                      .map(failure => `${failure.stage}: ${failure.message}`)
-                      .join("\n"),
-              }
-            : { status: "ok" };
+        const errors = failures
+            .filter(failure => failure.server === server)
+            .map(failure => `${failure.stage}: ${failure.message}`);
+
+        return errors.length ? { status: "failed", error: errors.join("\n") } : { status: "ok" };
     };
 
     return { internal: outcomeFor("internal"), public: outcomeFor("public") };
@@ -88,18 +91,14 @@ function toPackageEvent(event: DiscordEvent) {
     };
 }
 
-function toPackageEventIds(ids: EventDiscordIds): EventPublicationIds {
-    return { ...ids };
-}
-
-async function publishEventWithErrorReporting(
+/** Reports thrown errors to the Discord error channel, then rethrows them. */
+async function withErrorReporting<T>(
     runtime: DiscordRuntime,
-    event: DiscordEvent,
-    ids: EventPublicationIds,
     operation: string,
-) {
+    work: () => Promise<T>,
+): Promise<T> {
     try {
-        return await publishEvent(runtime.rest, toPackageEvent(event), runtime.config, ids);
+        return await work();
     } catch (error) {
         await reportDiscordError(
             runtime.rest,
@@ -110,30 +109,21 @@ async function publishEventWithErrorReporting(
     }
 }
 
-function reportPartialFailure(
+async function reportPartialFailure(
     runtime: DiscordRuntime,
     operation: string,
     result: PerServerResult,
 ): Promise<void> {
-    const failures = (Object.entries(result) as [DiscordServer, ServerOutcome][]).filter(
-        ([, outcome]) => outcome.status === "failed",
+    const errors = Object.entries(result).flatMap(([server, outcome]) =>
+        outcome.status === "failed" ? [`${server}: ${outcome.error}`] : [],
     );
-    if (!failures.length) return Promise.resolve();
+    if (!errors.length) return;
 
-    return reportDiscordError(
-        runtime.rest,
-        runtime.config,
-        `${operation}\n${failures
-            .map(([server, outcome]) =>
-                outcome.status === "failed" ? `${server}: ${outcome.error}` : "",
-            )
-            .join("\n")}`,
-    );
+    await reportDiscordError(runtime.rest, runtime.config, [operation, ...errors].join("\n"));
 }
+
 /**
- * Create a DiscordGateway that uses the REST API to communicate with Discord. This is the production implementation.
- * @param env
- * @returns A DiscordGateway that uses the REST API to communicate with Discord.
+ * Creates the production DiscordGateway, which uses the Discord REST API.
  */
 export function createDiscordRestGateway(
     env: Record<string, string | undefined> = process.env,
@@ -147,100 +137,95 @@ export function createDiscordRestGateway(
         return runtime;
     };
 
+    const runMemberOperation = async (
+        operation: string,
+        work: (current: DiscordRuntime) => ReturnType<typeof syncMember>,
+    ): Promise<PerServerResult> => {
+        const current = getRuntime();
+        const results = await withErrorReporting(current, operation, () => work(current));
+        const result = toMemberResult(results);
+        await reportPartialFailure(current, operation, result);
+        return result;
+    };
+
+    const runEventPublication = async (
+        operation: string,
+        event: DiscordEvent,
+        ids: EventPublicationIds,
+    ) => {
+        const current = getRuntime();
+        const published = await withErrorReporting(current, operation, () =>
+            publishEvent(current.rest, toPackageEvent(event), current.config, ids),
+        );
+        const result = toEventResult(published.failures);
+        await reportPartialFailure(current, operation, result);
+        return { ids: published.ids, result };
+    };
+
     return {
-        async syncMember(member) {
+        async reportError(message) {
             const current = getRuntime();
-            const results = await syncMember(current.rest, member, current.config);
-            const outcome: PerServerResult = {
-                internal: getMemberOutcome(results, "internal"),
-                public: getMemberOutcome(results, "public"),
-            };
-            await reportPartialFailure(current, `Member sync for ${member.discordId}`, outcome);
-            return outcome;
+            await reportDiscordError(current.rest, current.config, message);
         },
 
-        async removeMember(discordId) {
-            const current = getRuntime();
-            const results = await retireMember(current.rest, discordId, current.config);
-            const outcome: PerServerResult = {
-                internal: getMemberOutcome(results, "internal"),
-                public: getMemberOutcome(results, "public"),
-            };
-            await reportPartialFailure(current, `Member retirement for ${discordId}`, outcome);
-            return outcome;
-        },
-
-        async announceEvent(event) {
-            const current = getRuntime();
-            const result = await publishEventWithErrorReporting(
-                current,
-                event,
-                EMPTY_EVENT_IDS,
-                `Event ${event.id} publication failed`,
+        syncMember(member) {
+            return runMemberOperation(`Member sync for ${member.discordId}`, current =>
+                syncMember(current.rest, member, current.config),
             );
-            const perServer = toPerServerResult(result.failures);
-            await reportPartialFailure(current, `Event ${event.id} publication`, perServer);
-            return { ids: result.ids, result: perServer };
         },
 
-        async updateEvent(ids, event) {
-            const current = getRuntime();
-            const result = await publishEventWithErrorReporting(
-                current,
-                event,
-                toPackageEventIds(ids),
-                `Event ${event.id} update failed`,
+        removeMember(discordId) {
+            return runMemberOperation(`Member retirement for ${discordId}`, current =>
+                retireMember(current.rest, discordId, current.config),
             );
-            const perServer = toPerServerResult(result.failures);
-            await reportPartialFailure(current, `Event ${event.id} update`, perServer);
-            return perServer;
+        },
+
+        announceEvent(event) {
+            return runEventPublication(`Event ${event.id} publication`, event, EMPTY_EVENT_IDS);
+        },
+
+        updateEvent(ids: EventDiscordIds, event) {
+            return runEventPublication(`Event ${event.id} update`, event, { ...ids });
         },
 
         async deleteEvent(ids) {
             const current = getRuntime();
-            const result = await deleteEventPublication(
-                current.rest,
-                current.config,
-                toPackageEventIds(ids),
+            const operation = "Event deletion";
+            const deleted = await withErrorReporting(current, operation, () =>
+                deleteEventPublication(current.rest, current.config, { ...ids }),
             );
-            const perServer = toPerServerResult(result.failures);
-            await reportPartialFailure(current, "Event deletion", perServer);
-            return perServer;
+            const result = toEventResult(deleted.failures);
+            await reportPartialFailure(current, operation, result);
+            return { ids: deleted.ids, result };
         },
 
         async postAudit(entry: DiscordAuditEntry) {
             const current = getRuntime();
-            const channelId = current.config.servers.internal.auditChannelId;
-            if (!channelId) throw new Error("Internal Discord audit channel is not configured");
 
-            const log: Log = {
-                action: entry.action,
-                user: entry.requesterName
-                    ? `${entry.actorName} on behalf of ${entry.requesterName}`
-                    : entry.actorName,
-                timestamp: entry.at,
-                details: {
-                    entityType: entry.entityType,
-                    entityId: entry.entityId,
-                    entityLabel: entry.entityLabel,
-                    changedFields: entry.changedFields,
-                },
-            };
-            const nonce = createHash("sha256")
-                .update(JSON.stringify(log))
-                .digest("hex")
-                .slice(0, 25);
+            await withErrorReporting(current, "Audit entry", async () => {
+                const channelId = current.config.servers.internal.auditChannelId;
+                if (!channelId) throw new Error("Internal Discord audit channel is not configured");
 
-            try {
+                const log: Log = {
+                    action: entry.action,
+                    user: entry.requesterName
+                        ? `${entry.actorName} on behalf of ${entry.requesterName}`
+                        : entry.actorName,
+                    timestamp: entry.at,
+                    details: {
+                        entityType: entry.entityType,
+                        entityId: entry.entityId,
+                        entityLabel: entry.entityLabel,
+                        changedFields: entry.changedFields,
+                    },
+                };
+                const nonce = createHash("sha256")
+                    .update(JSON.stringify(log))
+                    .digest("hex")
+                    .slice(0, 25);
+
                 await postAuditEntry(current.rest, log, channelId, nonce);
-            } catch (error) {
-                await reportDiscordError(
-                    current.rest,
-                    current.config,
-                    `Audit entry failed: ${error instanceof Error ? error.message : String(error)}`,
-                );
-                throw error;
-            }
+            });
         },
     };
 }

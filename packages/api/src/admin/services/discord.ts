@@ -35,6 +35,12 @@ export type DiscordEvent = {
 };
 
 /** The four Discord objects an announced event owns. `null` where creating it failed. */
+export interface EventOperationResult {
+    ids: EventDiscordIds;
+    result: PerServerResult;
+}
+
+/** The four Discord objects an announced event owns. `null` where creating it failed. */
 export type EventDiscordIds = {
     publicAnnouncementMessageId: string | null;
     internalAttendanceMessageId: string | null;
@@ -60,12 +66,14 @@ export interface DiscordGateway {
     syncMember(member: DiscordMember): Promise<PerServerResult>;
     /** Strip team and lead roles and the nickname suffix from a retired member. */
     removeMember(discordId: string): Promise<PerServerResult>;
-    announceEvent(event: DiscordEvent): Promise<{ ids: EventDiscordIds; result: PerServerResult }>;
+    announceEvent(event: DiscordEvent): Promise<EventOperationResult>;
     /** Edit existing objects in place, without a new ping. */
-    updateEvent(ids: EventDiscordIds, event: DiscordEvent): Promise<PerServerResult>;
-    deleteEvent(ids: EventDiscordIds): Promise<PerServerResult>;
+    updateEvent: (ids: EventDiscordIds, event: DiscordEvent) => Promise<EventOperationResult>;
+    deleteEvent: (ids: EventDiscordIds) => Promise<EventOperationResult>;
     /** Throws on failure, so the caller can record the row as undelivered and retry. */
     postAudit(entry: DiscordAuditEntry): Promise<void>;
+    /** Report an error to the co-directors channel. */
+    reportError(message: string): Promise<void>;
 }
 
 const ok: PerServerResult = { internal: { status: "ok" }, public: { status: "ok" } };
@@ -95,15 +103,29 @@ export const fakeDiscordGateway: DiscordGateway = {
             result: ok,
         };
     },
-    async updateEvent(ids, event) {
-        log("updateEvent", { id: event.id, ids });
-        return ok;
+    async updateEvent(ids, _) {
+        return {
+            ids,
+            result: { internal: { status: "ok" }, public: { status: "ok" } },
+        };
     },
-    async deleteEvent(ids) {
-        log("deleteEvent", ids);
-        return ok;
+
+    async deleteEvent(_) {
+        return {
+            ids: {
+                publicAnnouncementMessageId: null,
+                internalAttendanceMessageId: null,
+                publicScheduledEventId: null,
+                internalScheduledEventId: null,
+            },
+            result: { internal: { status: "ok" }, public: { status: "ok" } },
+        };
     },
     async postAudit(entry) {
         log("postAudit", entry);
+    },
+
+    async reportError(message) {
+        log("reportError", { message });
     },
 };

@@ -245,7 +245,7 @@ test("error reports send all content in Discord-sized messages", async () => {
 
     assert.ok(postedContent.length > 1);
     assert.ok(postedContent.every(content => content.length <= 2000));
-    assert.equal(postedContent.join(""), `Discord integration error:\n${"x".repeat(3000)}`);
+    assert.equal(postedContent.join(""), `**Discord integration error:**\n${"x".repeat(3000)}`);
 });
 
 test("event edits update the announcement and attendance post without pinging", async () => {

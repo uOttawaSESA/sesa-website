@@ -116,6 +116,12 @@ function getEventTypeLabel(event: Event): string {
     return event.type.charAt(0).toUpperCase() + event.type.slice(1);
 }
 
+function getDateError({ startTime, endTime }: Event): string | null {
+    if (startTime.getTime() <= Date.now()) return "Event start time must be in the future";
+    if (endTime <= startTime) return "Event end time must be after the start time";
+    return null;
+}
+
 function getPing(event: Event): {
     content: string;
     allowed_mentions: RESTPostAPIChannelMessageJSONBody["allowed_mentions"];
@@ -182,6 +188,13 @@ function validateEvent(event: Event, publicServer: ServerConfig): EventPublicati
     const announcementUrl = getMessageUrl(publicServer, LONGEST_SNOWFLAKE);
     const description = getScheduledEventDescription(event, announcementUrl);
     const failures: EventPublicationFailure[] = [];
+    const dateError = getDateError(event);
+    if (dateError) {
+        failures.push(
+            { server: "public", stage: "announcement", message: dateError },
+            { server: "internal", stage: "attendance post", message: dateError },
+        );
+    }
 
     const checkLength = (
         server: ServerKey,

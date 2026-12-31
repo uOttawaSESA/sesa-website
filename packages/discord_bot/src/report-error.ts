@@ -12,7 +12,7 @@ export async function reportDiscordError(
     if (!channelId) return;
 
     try {
-        const content = `Discord integration error:\n${message}`;
+        const content = `**Discord integration error:**\n${message}`;
         for (const chunk of splitDiscordMessage(content)) {
             await rest.post(Routes.channelMessages(channelId), {
                 body: {
