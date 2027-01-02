@@ -1,4 +1,5 @@
 import { permissionRouter } from "@repo/api/admin/routers/permission";
+import { uploadRouter } from "@repo/api/admin/routers/upload";
 import { baseProcedure, createCallerFactory, createTRPCRouter } from "@repo/api/admin/trpc";
 
 /**
@@ -10,6 +11,7 @@ export const adminRouter = createTRPCRouter({
     /** Smoke test for the admin API wiring. Also keeps the router non-empty, which tRPC's RSC helpers require. */
     health: baseProcedure.query(() => ({ ok: true })),
     permission: permissionRouter,
+    upload: uploadRouter,
 });
 
 export type AdminRouter = typeof adminRouter;

@@ -19,6 +19,13 @@ export const envAdminServer = createEnv({
          * `NODE_ENV` is `production`. Must be the id of an active (not retired) member.
          */
         ADMIN_IMPERSONATE_MEMBER_ID: z.uuid().optional(),
+        /**
+         * Supabase project URL, e.g. `https://<ref>.supabase.co`. With `SUPABASE_SERVICE_ROLE_KEY`,
+         * enables real file uploads; without both, uploads use the fake storage.
+         */
+        SUPABASE_URL: z.url().optional(),
+        /** Service role key for Supabase storage. Full project access: server only, never logged. */
+        SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
     },
     runtimeEnvStrict: {
         AUTH_SECRET: process.env.AUTH_SECRET,
@@ -26,6 +33,8 @@ export const envAdminServer = createEnv({
         AUTH_DISCORD_SECRET: process.env.AUTH_DISCORD_SECRET,
         BETTER_AUTH_URL: process.env.BETTER_AUTH_URL,
         ADMIN_IMPERSONATE_MEMBER_ID: process.env.ADMIN_IMPERSONATE_MEMBER_ID,
+        SUPABASE_URL: process.env.SUPABASE_URL,
+        SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
     },
     emptyStringAsUndefined: true,
 });

@@ -9,9 +9,14 @@ import { type Actor, resolveActor } from "@repo/api/admin/actor";
 import { type Action, assertCan } from "@repo/api/admin/permissions";
 import { type DiscordGateway, fakeDiscordGateway } from "@repo/api/admin/services/discord";
 import { fakeSiteRevalidator, type SiteRevalidator } from "@repo/api/admin/services/revalidator";
-import { type FileStorage, fakeFileStorage } from "@repo/api/admin/services/storage";
+import {
+    createSupabaseFileStorage,
+    type FileStorage,
+    fakeFileStorage,
+} from "@repo/api/admin/services/storage";
 import { errorFormatter, timeProcedure } from "@repo/api/shared";
 import { type Database, db } from "@repo/db";
+import { envAdminServer } from "@repo/env/admin/server";
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 
@@ -31,6 +36,32 @@ export const fakeServices: AdminServices = {
     revalidator: fakeSiteRevalidator,
     storage: fakeFileStorage,
 };
+
+/**
+ * Real Supabase storage when it is configured, otherwise the fake. Tests build their own context
+ * and keep the fake.
+ */
+const storage: FileStorage = (() => {
+    const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = envAdminServer;
+    if (SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY) {
+        return createSupabaseFileStorage({
+            url: SUPABASE_URL,
+            serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
+        });
+    }
+    // Fail loudly in production instead of silently using the fake. The error is thrown on upload,
+    // not here, because `next build` runs with `NODE_ENV=production` and imports this module.
+    if (process.env.NODE_ENV === "production") {
+        return {
+            async createUpload() {
+                throw new Error(
+                    "[admin] SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must both be set in production",
+                );
+            },
+        };
+    }
+    return fakeFileStorage;
+})();
 
 /**
  * Context for every admin procedure. Tests can build one directly and pass it to `createCaller`.
@@ -53,6 +84,7 @@ export const createAdminContext = async (opts: { headers: Headers }): Promise<Ad
         headers: opts.headers,
         actor: await resolveActor(db, opts.headers),
         ...fakeServices,
+        storage,
     };
 };
 
