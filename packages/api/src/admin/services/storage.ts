@@ -11,6 +11,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import * as z from "zod";
 
 export const UPLOAD_KINDS = ["member-photo", "event-image", "resource-file"] as const;
 
@@ -40,7 +41,8 @@ const IMAGE_TYPES = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "we
  * extension used in the object path.
  *
  * Size caps:
- * - Images: 5 MB, plenty for a web photo and matches the `events_images` bucket limit.
+ * - Images: 5 MB, plenty for a web photo; matches the `team_images` and `events_images` bucket
+ *   limits.
  * - PDFs: 20 MB, room for scanned course notes; matches the `resource_files` bucket limit.
  */
 export const UPLOAD_RULES: Record<
@@ -96,6 +98,12 @@ export const planUpload = (input: UploadRequest): UploadTarget => {
     return { bucket: rule.bucket, path: `${input.kind}/${crypto.randomUUID()}.${ext}` };
 };
 
+/**
+ * Supabase's answer to a signed upload URL request: a path relative to the storage API, including
+ * the token. Parsed rather than asserted, so a change in its format fails clearly.
+ */
+const signedUploadResponse = z.object({ url: z.string().startsWith("/") });
+
 /** Supabase storage backed by signed upload URLs. */
 export const createSupabaseFileStorage = (config: {
     /** Project URL, e.g. `https://<ref>.supabase.co`. */
@@ -110,6 +118,7 @@ export const createSupabaseFileStorage = (config: {
 
             // Without `x-upsert`, the signed URL cannot overwrite an existing object.
             const res = await fetch(`${storageUrl}/object/upload/sign/${bucket}/${path}`, {
+                signal: AbortSignal.timeout(10_000),
                 method: "POST",
                 headers: {
                     apikey: config.serviceRoleKey,
@@ -127,8 +136,17 @@ export const createSupabaseFileStorage = (config: {
                 });
             }
 
-            // Supabase answers with a path relative to the storage API, including the token.
-            const { url } = (await res.json()) as { url: string };
+            const parsed = signedUploadResponse.safeParse(await res.json().catch(() => undefined));
+            if (!parsed.success) {
+                console.error(
+                    `[storage] Unexpected signed upload URL response for ${bucket}/${path}: ${parsed.error.message}`,
+                );
+                throw new TRPCError({
+                    code: "INTERNAL_SERVER_ERROR",
+                    message: "Could not create an upload URL",
+                });
+            }
+            const { url } = parsed.data;
 
             return {
                 uploadUrl: `${storageUrl}${url}`,

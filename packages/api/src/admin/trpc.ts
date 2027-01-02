@@ -49,10 +49,16 @@ const storage: FileStorage = (() => {
             serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
         });
     }
+    // Fail loudly in production instead of silently using the fake. The error is thrown on upload,
+    // not here, because `next build` runs with `NODE_ENV=production` and imports this module.
     if (process.env.NODE_ENV === "production") {
-        console.warn(
-            "[admin] SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is not set; uploads use the fake storage",
-        );
+        return {
+            async createUpload() {
+                throw new Error(
+                    "[admin] SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must both be set in production",
+                );
+            },
+        };
     }
     return fakeFileStorage;
 })();

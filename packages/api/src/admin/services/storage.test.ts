@@ -183,6 +183,24 @@ describe("createSupabaseFileStorage", () => {
         expect(error).toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
         expect(String((error as Error).message)).not.toContain("secret detail");
     });
+
+    it.each([
+        ["a body without `url`", Response.json({ signedURL: "/object/upload/sign/x" })],
+        ["an absolute `url`", Response.json({ url: "https://elsewhere.example/upload" })],
+        ["a body that is not JSON", new Response("<html>oops</html>")],
+    ])("rejects %s from Supabase", async (_, response) => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => response),
+        );
+        const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+
+        await expect(storage.createUpload(photo())).rejects.toMatchObject({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Could not create an upload URL",
+        });
+        expect(errorLog).toHaveBeenCalledOnce();
+    });
 });
 
 describe("fakeFileStorage", () => {
